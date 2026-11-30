@@ -1,3 +1,16 @@
+## Ver 2.145 - 2026-12-01
+- **Duong phu NHIEU nguon** (anh Thai: "proxy nhap vao nhieu proxy moi proxy moi hang ... cho no chay random tranh don vao 1 proxy gay nghen; tuong tu doi voi VPN"):
+  - Bang "Di qua Luong phu" gio cho chon NHIEU duong cung luc: proxy nhieu dong (moi dong 1 proxy), VPN tich nhieu tunnel, PPPoE nhap nhieu so phien (1,2,3-7).
+  - Tu 2 duong tro len: gop vao 1 cong SOCKS5 noi bo (17100) chay glider `-strategy rr` (round robin) + health check, roi gencore truc tiep toi cong do. Moi ket noi ra mot proxy/VPN khac nhau => khong don vao 1 proxy.
+  - Health check la BAT BUOC: do tren Gen10 2026-12-01, 2 duong song + 1 duong chet ma KHONG check => 1/3 request loi; CO check => 0 loi, tu loai duong chet.
+  - VPN dung `direct://#interface=tunN&healthcheck=tcp://1.1.1.1:443` (check mac dinh cua glider bi nha mang VPN chan).
+  - 1 duong thi giu nguyen kieu cu (khong dung pool) => khong anh huong cau hinh dang chay.
+  - Co thread `split-pool` tu bat lai cong chia tai neu bi kill / mat file /tmp.
+  - Do thuc te Gen10: 3 proxy -> 9 request ra 2 IP (1 proxy chet da bi loai), 0 loi. 3 VPN -> 9 request ra 2 IP (tun80 chet da bi loai), 0 loi.
+- **Bang "Chan ra internet" ap dung theo MAY**: them o "May ap dung" nhan `all` hoac danh sach so may kieu `1,2,3-7,8,10`.
+  - Test that: spec `1` -> 1 IP (192.10.3.1), `1,2,3-4` -> dung 4 IP, `all` -> 22 IP, spec sai (`1,abc`) -> bao loi ro rang, khong ghi gi.
+- Sua loi glider khong listen duoc: file cau hinh phai la `key=value` KHONG co khoang trang quanh `=` (truoc do ghi `listen = ...` => "flag provided but not defined: -listen ").
+
 ## Ver 2.144 - 2026-11-17
 - Sua loi khi Luu tab Dinh tuyen / Ket noi: bao "Loi: Host proxy khong hop le: \"{'type': 'socks5', 'server': '14.242.70." du proxy dang luu la dung.
 - Nguyen nhan: [Ver 2.139] them dong bo 2 chieu bang "Di qua Luong phu" => goi `split_update(get_split_config())`. Trong do `proxy` la dict da phan tich, nhung `split_update` lam `str(payload.get('proxy') or '')` nen `str(dict)` la chuoi JSON khong rong => tuong la nguoi dung nhap => dem di `parse_split_proxy()` => bao host khong hop le. Loi chi xay ra khi router DA LUU proxy nhap tay (dict rong thi `{} or ''` = '' nen khong loi), vi vay may chua gan proxy hoac ban cu khong bi.

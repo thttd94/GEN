@@ -2899,6 +2899,10 @@ def get_split_config():
     # [Ver 2.141] Bo hoan toan co 'incentive' (xem ensure_split_rules).
     out = {'enabled': bool(c.get('enabled')), 'target': str(c.get('target') or ''), 'domains': [str(d) for d in doms],
            'proxy': dict(px)}
+    # [Ver 2.145] Nhieu duong phu cung luc (proxy / VPN / phien PPPoE).
+    for _k in ('proxies', 'vpns', 'pppoes'):
+        _v = c.get(_k)
+        out[_k] = [x for x in _v if x] if isinstance(_v, list) else []
     # [Ver 2.138] Bang 'Di qua Luong phu' trong tab Dinh Tuyen la nguon that khi da luu.
     # Doc TRUC TIEP tu meta (khong goi get_route_tables) de tranh de quy.
     try:
@@ -2920,7 +2924,11 @@ def set_split_config(cfg):
         meta = {}
         state['__meta__'] = meta
     meta['split'] = {'enabled': bool(cfg.get('enabled')), 'target': str(cfg.get('target') or ''), 'domains': list(cfg.get('domains') or []),
-                     'proxy': dict(cfg.get('proxy') or {})}   # [Ver 2.141] bo co 'incentive'
+                     'proxy': dict(cfg.get('proxy') or {}),
+                     # [Ver 2.145] nhieu duong phu cung luc (xem pool_providers)
+                     'proxies': list(cfg.get('proxies') or []),
+                     'vpns': list(cfg.get('vpns') or []),
+                     'pppoes': [str(x) for x in (cfg.get('pppoes') or [])]}   # [Ver 2.141] bo co 'incentive'
     save_session_state(state)
 
 def _split_match_fields(domains):
@@ -3020,6 +3028,303 @@ def _net_dev_up(dev):
     except Exception:
         return False
 
+# ===================== [Ver 2.145] DUONG PHU NHIEU NGUON (pool) =====================
+# Anh Thai 2026-12-01: "proxy nhap vao nhieu proxy moi proxy moi hang ... cho no chay
+# random tranh don vao 1 proxy gay nghen; tuong tu doi voi VPN".
+# Cach lam: glider (co san tren router, chinh la thu chay proxy cho tung phien PPPoE)
+# mo 1 cong SOCKS5 noi bo, -forward toi NHIEU upstream, -strategy rr (round robin)
+# + health check de tu loai duong chet.
+#   proxy -> forward socks5://user:pass@host:port (hoac http://)
+#   vpn   -> forward direct://#interface=tunN
+#   pppoe -> forward socks5://user:pass@<ip lan>:port (proxy glider cua tung phien)
+# Do thuc te tren Gen10 2026-12-01:
+#   3 proxy -> 9 request ra 3 IP khac nhau (round robin dung)
+#   3 tun   -> 6 request ra 3 IP khac nhau (round robin dung)
+#   2 song + 1 chet, KHONG health check -> 1/3 request loi
+#   2 song + 1 chet, CO health check    -> 6/6 request OK, tu loai duong chet
+# => health check la BAT BUOC voi pool.
+POOL_TAG = 'gen_split_pool'
+POOL_PORT = 17100
+POOL_MAX = 24
+POOL_DIR = '/tmp/gen_pool'
+
+def pool_port(cfg=None):
+    """Cong SOCKS5 noi bo cua pool (co dinh 1 pool / router)."""
+    c = cfg if isinstance(cfg, dict) else {}
+    try:
+        p = int(c.get('pool_port') or 0)
+    except Exception:
+        p = 0
+    return p or POOL_PORT
+
+def _pool_url_quote(s):
+    from urllib.parse import quote as _q
+    return _q(str(s or ''), safe='')
+
+def _pool_provider_url(px):
+    """Proxy nhap tay (dict) -> URL cho glider -forward."""
+    if not isinstance(px, dict) or not px.get('server'):
+        return ''
+    sch = 'socks5' if str(px.get('type') or 'socks5') == 'socks5' else 'http'
+    host = str(px['server']).strip()
+    try:
+        port = int(px.get('port') or (1080 if sch == 'socks5' else 8080))
+    except Exception:
+        return ''
+    if ':' in host and not host.startswith('['):
+        host = '[%s]' % host
+    u = str(px.get('username') or '').strip()
+    p = str(px.get('password') or '')
+    if u or p:
+        return '%s://%s:%s@%s:%d' % (sch, _pool_url_quote(u), _pool_url_quote(p), host, port)
+    return '%s://%s:%d' % (sch, host, port)
+
+def _pool_pppoe_url(sid, socks, host):
+    """Proxy glider cua 1 phien PPPoE -> URL SOCKS5 dung duoc tu gencore."""
+    from urllib.parse import urlparse as _up, unquote as _uq
+    raw = str(socks or '').strip()
+    if not raw:
+        return ''
+    u = _up(raw if '://' in raw else 'socks5://' + raw)
+    h = (u.hostname or '').strip()
+    if h in ('0.0.0.0', '127.0.0.1', 'localhost', ''):
+        h = host
+    prt = int(u.port or 0) or pppoe_glider_port(sid)
+    if not h or not prt:
+        return ''
+    usr, pw = _uq(u.username or ''), _uq(u.password or '')
+    if usr or pw:
+        return 'socks5://%s:%s@%s:%d' % (_pool_url_quote(usr), _pool_url_quote(pw), h, prt)
+    return 'socks5://%s:%d' % (h, prt)
+
+def pool_providers(target, cfg=None):
+    """Danh sach URL upstream cua duong phu.
+    'proxy'   -> cfg['proxies'] (nhieu dong), thieu thi lay cfg['proxy'].
+    'vpn:x'   -> cfg['vpns'] (nhieu ten), thieu thi lay ten trong target.
+    'pppoe:N' -> cfg['pppoes'] (nhieu so phien), thieu thi lay so trong target.
+    Tra ve (urls, loi) - loi la danh sach muc KHONG dung duoc (de bao cho GUI)."""
+    cfg = cfg or {}
+    t = str(cfg.get('target') or target or '').strip().lower()
+    out, bad = [], []
+    if t == 'proxy':
+        rows = cfg.get('proxies')
+        if not isinstance(rows, list) or not rows:
+            return ([_pool_provider_url(cfg['proxy'])] if isinstance(cfg.get('proxy'), dict)
+                    and cfg['proxy'].get('server') else []), bad
+        for px in rows[:POOL_MAX]:
+            u = _pool_provider_url(px)
+            if u:
+                out.append(u)
+        return out, bad
+    if t.startswith('vpn:') or t == 'vpn':
+        names = cfg.get('vpns')
+        if not isinstance(names, list) or not names:
+            names = [t.split(':', 1)[1]] if ':' in t else []
+        for name in names[:POOL_MAX]:
+            name = str(name or '').strip()
+            if not re.match(r'^[A-Za-z0-9_.-]{1,40}$', name):
+                bad.append(name)
+                continue
+            try:
+                dev, running = _split_vpn_dev(name)
+            except Exception:
+                dev, running = '', False
+            if not dev or not (running and _net_dev_up(dev)):
+                bad.append('VPN %s (chua chay)' % name)
+                continue
+            out.append('direct://#interface=%s' % dev)
+        return out, bad
+    if t.startswith('pppoe:') or t == 'pppoe':
+        ids = cfg.get('pppoes')
+        if not isinstance(ids, list) or not ids:
+            ids = [str(t).split(':', 1)[1]] if ':' in t else []
+        host = _pppoe_glider_lan_host()
+        try:
+            soc = pppoe_session_proxies()
+        except Exception:
+            soc = {}
+        for sid in ids[:POOL_MAX]:
+            sid = str(sid or '').strip()
+            if not sid.isdigit() or not (1 <= int(sid) <= 999):
+                bad.append('PPPoE %s' % sid)
+                continue
+            u = _pool_pppoe_url(sid, (soc.get(sid) or {}).get('socks'), host)
+            if not u:
+                bad.append('PPPoE %s (chua co proxy glider)' % sid)
+                continue
+            out.append(u)
+        return out, bad
+    return out, bad
+
+def _pool_forward_arg(url):
+    """Them health check cho tung upstream.
+    VPN di thang trong tunnel: check mac dinh cua glider
+    (http://www.msftconnecttest.com) co the bi nha mang VPN chan => dung tcp check
+    toi 1.1.1.1:443, chi can TCP bat tay duoc la coi la song."""
+    u = str(url or '')
+    if 'healthcheck=' in u:
+        return u
+    if u.startswith('direct://#interface='):
+        return u + '&healthcheck=tcp://1.1.1.1:443'
+    return u
+
+def pool_render_config(cfg=None):
+    """Noi dung file cau hinh glider cho pool. Tra ve (path, text) hoac ('', '')."""
+    cfg = cfg or {}
+    urls = [u for u in (cfg.get('pool_urls') or []) if u]
+    if not urls:
+        return '', ''
+    port = pool_port(cfg)
+    # glider doc file cau hinh theo dang key=value, KHONG duoc co khoang trang quanh '='
+    # (do thuc te Gen10 2026-12-01: 'listen = ...' => 'flag provided but not defined: -listen ').
+    lines = ['listen=socks5://127.0.0.1:%d' % port,
+             'strategy=rr',
+             'checkinterval=15',
+             'checktimeout=8',
+             'dialtimeout=5']
+    for u in urls[:POOL_MAX]:
+        lines.append('forward=%s' % _pool_forward_arg(u))
+    return '%s/pool_%d.conf' % (POOL_DIR, port), '\n'.join(lines) + '\n'
+
+def pool_running_pids(port):
+    """PID glider dang giu cong pool. Doc tu netstat, KHONG quet chuoi lenh
+    (pgrep -f se khop chinh lenh SSH dang chay va kill nham phien deploy)."""
+    pids = []
+    try:
+        out = subprocess.run(['netstat', '-ltnp'], capture_output=True, text=True, timeout=8).stdout
+        for line in (out or '').splitlines():
+            if (':%d ' % port) not in line:
+                continue
+            for tok in line.split():
+                if tok.endswith('/glider'):
+                    try:
+                        pids.append(int(tok.split('/', 1)[0]))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    return sorted(set(pids))
+
+def pool_apply(cfg=None, wait=True):
+    """Bat/cap nhat glider pool theo cfg. Idempotent: cau hinh y nguyen + dang chay
+    => khong khoi dong lai (tranh moi lan Luu lai cat duong dang chay)."""
+    cfg = cfg or {}
+    port = pool_port(cfg)
+    out = {'ok': True, 'port': port, 'pids': [], 'running': False,
+           'providers': len(cfg.get('pool_urls') or [])}
+    path, text = pool_render_config(cfg)
+    if not path:
+        out.update(ok=False, error='chua co duong nao dung duoc')
+        return out
+    try:
+        Path(POOL_DIR).mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    old = ''
+    try:
+        old = Path(path).read_text(encoding='utf-8')
+    except Exception:
+        pass
+    pids = pool_running_pids(port)
+    if pids and old == text:
+        out.update(pids=pids, running=True, reused=True)
+        return out
+    try:
+        Path(path).write_text(text, encoding='utf-8')
+    except Exception as e:
+        out.update(ok=False, error='khong ghi duoc file pool: %s' % str(e)[:120])
+        return out
+    for pid in pids:
+        for sig in (15, 9):
+            try:
+                os.kill(pid, sig)
+            except Exception:
+                pass
+            time.sleep(0.6)
+            if not pool_running_pids(port):
+                break
+    try:
+        log = open('%s/pool_%d.log' % (POOL_DIR, port), 'ab')
+        subprocess.Popen(['glider', '-config', path], stdout=log, stderr=log)
+    except Exception as e:
+        out.update(ok=False, error='khong chay duoc glider: %s' % str(e)[:120])
+        return out
+    if not wait:
+        return out
+    for _ in range(24):
+        time.sleep(0.5)
+        pids = pool_running_pids(port)
+        if pids:
+            out.update(pids=pids, running=True)
+            return out
+    out.update(ok=False, error='glider khong listen duoc cong %d' % port)
+    return out
+
+def pool_stop(cfg=None):
+    """Tat pool (dung 1 duong phu, hoac tat bang Luong phu)."""
+    port = pool_port(cfg)
+    killed = []
+    for pid in pool_running_pids(port):
+        for sig in (15, 9):
+            try:
+                os.kill(pid, sig)
+                killed.append(pid)
+            except Exception:
+                pass
+            time.sleep(0.5)
+            if not pool_running_pids(port):
+                break
+    try:
+        p = Path('%s/pool_%d.conf' % (POOL_DIR, port))
+        if p.exists():
+            p.unlink()
+    except Exception:
+        pass
+    return {'ok': True, 'stopped': killed, 'port': port}
+
+def split_pool_state(cfg=None):
+    """Trang thai pool de GUI hien thi."""
+    cfg = cfg if isinstance(cfg, dict) else get_split_config()
+    urls, bad = pool_providers(cfg.get('target'), cfg)
+    port = pool_port(cfg)
+    pids = pool_running_pids(port) if urls else []
+    return {'port': port, 'providers': len(urls), 'running': bool(pids), 'pids': pids,
+            'bad': bad[:10], 'mode': 'pool' if len(urls) >= 2 else ('single' if urls else '')}
+
+def split_pool_loop():
+    """[Ver 2.145] Giu pool song: glider co the bi kill khi nguoi dung xoa /tmp,
+    router thieu RAM, hoac gencore restart. Kiem 60s, chi bat lai khi thieu."""
+    time.sleep(45)
+    while True:
+        try:
+            cfg = get_split_config()
+            if cfg.get('enabled'):
+                urls, _bad = pool_providers(cfg.get('target'), cfg)
+                if len(urls) >= 2:
+                    pc = dict(cfg)
+                    pc['pool_urls'] = urls
+                    free = pool_render_config(pc)
+                    if free[0]:
+                        try:
+                            same = Path(free[0]).read_text(encoding='utf-8') == free[1]
+                        except Exception:
+                            same = False
+                        if not (same and pool_running_pids(pool_port(pc))):
+                            r = pool_apply(pc)
+                            try:
+                                _ss_log('SPLIT-POOL: bat lai cong %s (%d duong) ok=%s %s'
+                                        % (r.get('port'), r.get('providers'), r.get('ok'),
+                                           r.get('error') or ''))
+                            except Exception:
+                                pass
+        except Exception as e:
+            try:
+                _ss_log('SPLIT-POOL-WATCH loi: %s' % e)
+            except Exception:
+                pass
+        time.sleep(60)
+
+
 def _split_vpn_dev(name):
     for t in vpn_status_json() or []:
         if isinstance(t, dict) and str(t.get('name')) == name:
@@ -3032,6 +3337,21 @@ def build_split_outbound(target, old=None, cfg=None):
     'vpn:<ten>' bind vao dev tunnel (tunN/wgN) cua vpn_mgr | 'proxy' socks5/http nhap tay (cfg['proxy'])."""
     t = str(target or '').strip()
     tl = t.lower()
+    # [Ver 2.145] Tu 2 duong tro len => gop vao 1 cong SOCKS5 noi bo (glider round robin
+    # + health check) de khong don het vao 1 proxy/VPN. 1 duong => giu nguyen kieu cu.
+    try:
+        _urls, _bad = pool_providers(tl, cfg)
+    except Exception:
+        _urls, _bad = [], []
+    if len(_urls) >= 2:
+        _pc = dict(cfg or {})
+        _pc['pool_urls'] = _urls
+        _pr = pool_apply(_pc)
+        if not _pr.get('running'):
+            raise ValueError('Khong mo duoc cong chia tai %s cho %d duong phu: %s'
+                             % (_pr.get('port'), len(_urls), _pr.get('error') or 'loi khong ro'))
+        return {'tag': SPLIT_TAG, 'type': 'socks', 'server': '127.0.0.1',
+                'server_port': int(_pr['port']), 'version': '5'}
     if tl == 'block':
         return {'tag': SPLIT_TAG, 'type': 'block'}
     if tl == 'wan':
@@ -3218,8 +3538,15 @@ def split_public_state():
     except Exception:
         pass
     px = cfg.get('proxy') or {}
+    try:
+        pool = split_pool_state(cfg)
+    except Exception:
+        pool = {}
     return {'ok': True, 'enabled': cfg['enabled'], 'target': cfg['target'], 'domains': cfg['domains'], 'applied': applied,
-            'vpns': vpns, 'proxy': split_proxy_display(px), 'proxy_type': str(px.get('type') or '')}
+            'vpns': vpns, 'proxy': split_proxy_display(px), 'proxy_type': str(px.get('type') or ''),
+            'proxies': [split_proxy_display(x) for x in (cfg.get('proxies') or [])],
+            'vpn_names': list(cfg.get('vpns') or []), 'pppoes': list(cfg.get('pppoes') or []),
+            'pool': pool}
 
 def split_update(payload, strict=True):
     """Bat/tat/sua phan luong: ghi runtime + moi preset, genrunner check (loi => tra lai file cu),
@@ -3249,6 +3576,62 @@ def split_update(payload, strict=True):
                 _px_in.get('type') or payload.get('proxy_type') or 'socks5')
     elif str(_px_in or '').strip():
         new['proxy'] = parse_split_proxy(_px_in, payload.get('proxy_type') or 'socks5')
+    # [Ver 2.145] Nhieu duong phu: moi dong 1 proxy / 1 ten VPN / 1 so phien PPPoE.
+    if 'proxies' in payload:
+        _raw = payload.get('proxies')
+        _rows = _raw if isinstance(_raw, list) else re.split(r'[\r\n]+', str(_raw or ''))
+        _out, _bad = [], []
+        for _line in _rows:
+            _s = str(_line or '').strip()
+            if not _s:
+                continue
+            try:
+                _out.append(parse_split_proxy(_s, payload.get('proxy_type') or 'socks5'))
+            except ValueError as _e:
+                _bad.append('%s (%s)' % (_s[:40], str(_e)[:60]))
+        if _bad:
+            raise ValueError('Proxy khong hop le: ' + '; '.join(_bad[:5]))
+        if len(_out) > POOL_MAX:
+            raise ValueError('Toi da %d proxy cho duong phu' % POOL_MAX)
+        new['proxies'] = _out
+        if _out and not new.get('proxy'):
+            new['proxy'] = dict(_out[0])
+    if 'vpns' in payload:
+        _raw = payload.get('vpns')
+        _rows = _raw if isinstance(_raw, list) else re.split(r'[\s,;]+', str(_raw or ''))
+        _out, _bad = [], []
+        for _line in _rows:
+            _s = str(_line or '').strip()
+            if not _s:
+                continue
+            if not re.match(r'^[A-Za-z0-9_.-]{1,40}$', _s):
+                _bad.append(_s[:40])
+                continue
+            if _s not in _out:
+                _out.append(_s)
+        if _bad:
+            raise ValueError('Ten VPN khong hop le: ' + ', '.join(_bad[:5]))
+        if len(_out) > POOL_MAX:
+            raise ValueError('Toi da %d VPN cho duong phu' % POOL_MAX)
+        new['vpns'] = _out
+    if 'pppoes' in payload:
+        _raw = payload.get('pppoes')
+        _rows = _raw if isinstance(_raw, list) else re.split(r'[\s,;]+', str(_raw or ''))
+        _out, _bad = [], []
+        for _line in _rows:
+            _s = str(_line or '').strip()
+            if not _s:
+                continue
+            if not _s.isdigit() or not (1 <= int(_s) <= 999):
+                _bad.append(_s[:20])
+                continue
+            if str(int(_s)) not in _out:
+                _out.append(str(int(_s)))
+        if _bad:
+            raise ValueError('So phien PPPoE khong hop le: ' + ', '.join(_bad[:5]))
+        if len(_out) > POOL_MAX:
+            raise ValueError('Toi da %d phien PPPoE cho duong phu' % POOL_MAX)
+        new['pppoes'] = _out
     if 'enabled' in payload:
         new['enabled'] = bool(payload.get('enabled'))
     if new['enabled']:
@@ -3292,6 +3675,22 @@ def split_update(payload, strict=True):
         set_split_config(new)
     finally:
         _apply_lock_release()
+    # [Ver 2.145] Bat / tat / cap nhat cong chia tai theo cau hinh vua luu.
+    try:
+        _urls, _bad = pool_providers(new.get('target'), new)
+        if new.get('enabled') and len(_urls) >= 2:
+            _pc = dict(new)
+            _pc['pool_urls'] = _urls
+            new['_pool'] = pool_apply(_pc)
+        else:
+            new['_pool'] = pool_stop(new)
+        if _bad:
+            try:
+                _ss_log('SPLIT-POOL bo qua duong khong dung duoc: %s' % ', '.join(_bad[:6]))
+            except Exception:
+                pass
+    except Exception as _e:
+        new['_pool'] = {'ok': False, 'error': str(_e)[:160]}
     if changed_runtime:
         threading.Thread(target=gencore_restart_detached, args=('split',), daemon=True).start()
     try:
@@ -3400,6 +3799,14 @@ def get_route_tables():
         v = old.get(k)
         return bool(v['on']) if isinstance(v, dict) and 'on' in v else default
 
+    def machines(k):
+        # [Ver 2.145] 'all' hoac '1,2,3-7,8,10' - may duoc ap dung bang do.
+        v = old.get(k)
+        if not isinstance(v, dict):
+            return CONN_MACHINES_ALL
+        m = v.get('machines')
+        return str(m).strip() if m is not None and str(m).strip() else CONN_MACHINES_ALL
+
     try:
         conn = get_conn_config()
     except Exception:
@@ -3423,7 +3830,7 @@ def get_route_tables():
     out['proxy'] = {'on': on('proxy', bool(pi)), 'items': pi}
     # Block: cu = conn.block
     b_items = items('block') if saved('block') else list(conn.get('block') or [])
-    out['block'] = {'on': on('block', bool(b_items)), 'items': b_items}
+    out['block'] = {'on': on('block', bool(b_items)), 'items': b_items, 'machines': machines('block')}
     return out
 
 def set_route_tables(tables):
@@ -3436,7 +3843,10 @@ def set_route_tables(tables):
     if not isinstance(c, dict):
         c = meta['conn'] = {}
     c['route'] = {k: {'on': bool((tables.get(k) or {}).get('on')),
-                      'items': list((tables.get(k) or {}).get('items') or [])}
+                      'items': list((tables.get(k) or {}).get('items') or []),
+                      # [Ver 2.145] may ap dung: 'all' hoac '1,2,3-7,8,10'
+                      'machines': str((tables.get(k) or {}).get('machines') or CONN_MACHINES_ALL).strip()
+                                  or CONN_MACHINES_ALL}
                   for k in CONN_ROUTE_TABLES}
     save_session_state(state)
     return c['route']
@@ -3518,6 +3928,70 @@ def _conn_expand_range(s):
         return []
     return ['%s.%d' % (head, i) for i in range(lo, hi + 1)]
 
+
+CONN_MACHINES_ALL = 'all'
+
+def parse_machine_spec(text, limit=1000):
+    """[Ver 2.145] O 'May ap dung' cua bang dinh tuyen.
+    Nhan: 'all' (hoac de trong) = moi may; '1,2,3-7,8,10' = dung cac may do.
+    Tra ve (is_all, [so may tang dan])."""
+    raw = str(text or '').strip().lower()
+    if not raw or raw == CONN_MACHINES_ALL:
+        return True, []
+    out = []
+    for part in re.split(r'[\s,;]+', raw):
+        p = part.strip()
+        if not p:
+            continue
+        m = re.match(r'^(\d{1,5})\s*-\s*(\d{1,5})$', p)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2))
+            if hi < lo or hi - lo > 2000:
+                raise ValueError('Dai may khong hop le: %s' % p)
+            for n in range(lo, hi + 1):
+                if n not in out:
+                    out.append(n)
+            continue
+        if not p.isdigit():
+            raise ValueError('So may khong hop le: %s (dung 1,2,3-7 hoac all)' % p)
+        n = int(p)
+        if n < 1:
+            raise ValueError('So may khong hop le: %s' % p)
+        if n not in out:
+            out.append(n)
+    if len(out) > limit:
+        raise ValueError('Toi da %d may' % limit)
+    out.sort()
+    return False, out
+
+def _conn_machine_ips(rules):
+    """{so may: ip} suy tu chinh config dang chay: rule proxy_N co source_ip_cidr."""
+    out = {}
+    for r in rules or []:
+        if not isinstance(r, dict) or str(r.get('action')) != 'route':
+            continue
+        tag = str(r.get('outbound') or '')
+        if not tag.startswith('proxy_'):
+            continue
+        ip = r.get('source_ip_cidr')
+        if not isinstance(ip, str) or not ip.strip():
+            continue
+        n = proxy_tag_num(tag)
+        if 1 <= n <= MAX_PROXY_TAG and n not in out:
+            out[n] = ip.strip()
+    return out
+
+def _conn_filter_ips(ips, spec, machine_ips):
+    """Loc danh sach IP may theo o 'May ap dung'."""
+    is_all, nums = parse_machine_spec(spec)
+    if is_all:
+        return list(ips)
+    want = set()
+    for n in nums:
+        ip = machine_ips.get(n)
+        if ip:
+            want.add(ip)
+    return [x for x in (ips or []) if x in want]
 
 def _conn_split_fields(items):
     """ten mien -> domain/domain_suffix, IP/CIDR -> ip_cidr (sing-box)."""
@@ -3661,9 +4135,16 @@ def ensure_conn_rules(data, cfg=None):
         tb = tables.get('block') or {}
         tw = tables.get('wan') or {}
         tp = tables.get('proxy') or {}
-        fb = _conn_split_fields(tb.get('items')) if (tb.get('on') and ips) else {}
+        # [Ver 2.145] Bang Chan: o 'May ap dung' (all | 1,2,3-7,8,10).
+        _bips = list(ips)
+        if tb.get('on') and ips and str(tb.get('machines') or '').strip().lower() not in ('', CONN_MACHINES_ALL):
+            try:
+                _bips = _conn_filter_ips(ips, tb.get('machines'), _conn_machine_ips(rules))
+            except ValueError:
+                _bips = list(ips)
+        fb = _conn_split_fields(tb.get('items')) if (tb.get('on') and _bips) else {}
         if fb:
-            r = {'action': 'reject', 'method': 'default', 'source_ip_cidr': list(ips)}
+            r = {'action': 'reject', 'method': 'default', 'source_ip_cidr': _bips}
             r.update(fb)
             new.append(r)
         fp = _conn_split_fields(tw.get('items')) if (tw.get('on') and ips) else {}
@@ -3993,8 +4474,14 @@ def conn_update(payload):
             if not isinstance(v, dict):
                 route_tables[k] = {'on': False, 'items': list((get_route_tables().get(k) or {}).get('items') or [])}
                 continue
+            _mach = str(v.get('machines') if v.get('machines') is not None else CONN_MACHINES_ALL).strip()
+            try:
+                parse_machine_spec(_mach)
+            except ValueError as _e:
+                raise ValueError('Bang %s: %s' % (CONN_ROUTE_LABELS[k], _e))
             route_tables[k] = {'on': bool(v.get('on')),
-                               'items': parse_conn_items(v.get('items'), limit=1000, label='muc bang ' + CONN_ROUTE_LABELS[k])}
+                               'items': parse_conn_items(v.get('items'), limit=1000, label='muc bang ' + CONN_ROUTE_LABELS[k]),
+                               'machines': _mach or CONN_MACHINES_ALL}
         # [Ver 2.142] MOT muc CHI duoc nam trong MOT bang. Anh Thai chot 2026-11-16:
         # "Cac noi dung gan da nam o bang nao thi khong duoc phep gan cho bang khac
         #  (1 domain/ip khong duoc phep nam 2 bang) neu gap truong hop nay phai bao
@@ -10817,6 +11304,7 @@ if __name__ == '__main__':
     threading.Thread(target=collector_push_loop, daemon=True).start()
     threading.Thread(target=gencore_watchdog_loop, daemon=True).start()
     threading.Thread(target=split_watch_loop, daemon=True, name='split-watch').start()
+    threading.Thread(target=split_pool_loop, daemon=True, name='split-pool').start()  # [Ver 2.145]
     conn_migrate_once()
     threading.Thread(target=conn_watch_loop, daemon=True, name='conn-watch').start()
     threading.Thread(target=exitip_watch_loop, daemon=True, name='exitip-watch').start()

@@ -1,1 +1,1 @@
-Ver 2.144 (Sua loi "Host proxy khong hop le" khi Luu tab Dinh tuyen: proxy da phan tich bi gui lai dang dict)
+Ver 2.145 (Duong phu NHIEU nguon: nhieu proxy / nhieu VPN / nhieu phien PPPoE chay qua glider round-robin + health check de chia tai, khong don vao 1 proxy; bang Chan co o "May ap dung" = all | 1,2,3-7,8,10)
