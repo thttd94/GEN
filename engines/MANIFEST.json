@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "engine_id": "gen-trace-v1",
+  "installer_version": "1.0.0",
+  "generated_by": "engines/install.sh + engines/build.sh",
+  "platform": {
+    "os": "linux",
+    "arch": "amd64",
+    "goos": "linux",
+    "goarch": "amd64",
+    "goamd64": "v1",
+    "cgo": "0",
+    "libc": "static"
+  },
+  "toolchain": {
+    "go_version": "go1.24.2",
+    "go_download": "https://go.dev/dl/go1.24.2.windows-amd64.zip",
+    "go_archive_sha256": "29c553aabee0743e2ffa3e9fa0cda00ef3b3cc4ff0bc92007f31f80fd69892e1",
+    "go_archive_size": 87194016,
+    "note": "digest published by go.dev/dl/?mode=json; verify before executing the toolchain"
+  },
+  "artifacts": [
+    {
+      "name": "gencore",
+      "kind": "runtime-binary",
+      "replaces": "/usr/bin/gencore",
+      "source_repo": "https://github.com/SagerNet/sing-box",
+      "source_version": "v1.11.6",
+      "source_revision": "a530e424e9efcf03cd29eca95b7a4d4acf258903",
+      "source_revision_date": "2025-03-18",
+      "patch": "patches/sing-box-v1.11.6-gen-trace.patch",
+      "patch_sha256": "7b92b3aa1d8303ae9d60b98b462a6f46f2fa106c113cbd8a7079be7de2dce6c8",
+      "patched_files": [
+        "adapter/inbound.go",
+        "experimental/clashapi/trafficontrol/tracker.go",
+        "protocol/socks/outbound.go",
+        "route/route.go"
+      ],
+      "build_tags": [
+        "with_gvisor",
+        "with_quic",
+        "with_dhcp",
+        "with_wireguard",
+        "with_utls",
+        "with_reality_server",
+        "with_acme",
+        "with_clash_api",
+        "with_ech"
+      ],
+      "build_target": "./cmd/sing-box",
+      "bundle": "bin/gencore-trace-linux-amd64.gz",
+      "bundle_format": "gzip (deflate level 9, mtime=0, no filename) - deterministic",
+      "bundle_size": 24335763,
+      "bundle_sha256": "92da18196c9505e463b464ca8f577b8aef5354f5656a05667b2bc4b9a7f197eb",
+      "binary_size": 49481061,
+      "binary_sha256": "52c2e7ffe4fd7181ee147a424b61af45e931a9abf60cdc2818547a6ffbeb6a78",
+      "license": "licenses/LICENSE-sing-box.txt",
+      "license_id": "GPL-3.0-or-later",
+      "build_provenance": {
+        "built_on": "windows/amd64 host, GOOS=linux cross-compile",
+        "vcs_modified": true,
+        "trimpath": false,
+        "note": "shipped bytes come from the tested prototype build (untrimmed, VCS-stamped). engines/build.sh reproduces equivalent bytes with a different digest: see README 'Why the rebuilt digest differs'."
+      }
+    },
+    {
+      "name": "glider-trace",
+      "kind": "runtime-binary",
+      "replaces": null,
+      "installs_to": "engines/glider-trace (dedicated path; stock /usr/bin/glider is NOT touched)",
+      "source_repo": "https://github.com/nadoo/glider",
+      "source_version": "v0.16.4",
+      "source_revision": "0d75bbda7ec9a7480a5a92c85751b667fd7c6833",
+      "source_revision_date": "2024-08-14",
+      "patch": "patches/glider-v0.16.4-gen-trace.patch",
+      "patch_sha256": "402c0edaf974062a699ca053c15aae08998dd48e49ae618fdbd5b249d2708325",
+      "patched_files": [
+        "proxy/socks5/gen_trace.go",
+        "proxy/socks5/server.go",
+        "rule/forward.go"
+      ],
+      "build_tags": [],
+      "build_target": ".",
+      "bundle": "bin/glider-trace-linux-amd64.gz",
+      "bundle_format": "gzip (deflate level 9, mtime=0, no filename) - deterministic",
+      "bundle_size": 6724524,
+      "bundle_sha256": "c474d3bf5a74398c9b294eac29f5ee1afdbee98f5d67843287f3f188d322f7f0",
+      "binary_size": 13130454,
+      "binary_sha256": "6324a699e5ad8c41f96fbd6e04cfd339c82e903b381c10e7b94b579849e63ed9",
+      "license": "licenses/LICENSE-glider.txt",
+      "license_id": "GPL-3.0",
+      "build_provenance": {
+        "built_on": "windows/amd64 host, GOOS=linux cross-compile",
+        "vcs_modified": true,
+        "trimpath": false,
+        "note": "shipped bytes come from the tested prototype build (untrimmed, VCS-stamped). engines/build.sh reproduces equivalent bytes with a different digest: see README 'Why the rebuilt digest differs'."
+      }
+    }
+  ],
+  "reproducible_rebuild_reference": {
+    "comment": "digests produced by engines/build.sh from the pristine upstream tag + patch, for cross-checking the build path. Not the shipped bytes.",
+    "flags": "-trimpath -buildvcs=false (plus -ldflags '-s -w' for the stripped variant)",
+    "gencore_sha256": "6f16c99de37489deb5ecc596e4d39db2b22cc25387f1ae01170c385115985c88",
+    "gencore_size": 49323859,
+    "gencore_stripped_sha256": "see build.sh output",
+    "glider_sha256": "6cd2f9dca0d74c2564b515ead023b81760399e6eb86daeec16438c01d6b87b38",
+    "glider_size": 13068612,
+    "byte_stable_across_cache_dirs": true
+  },
+  "runtime_contract": {
+    "socks_user": "gen-trace-v1",
+    "token": "32 lowercase hex chars (16 random bytes), per-connection, never reused",
+    "transport": "SOCKS5 username/password auth over loopback only",
+    "glider_env": "GEN_TRACE_FILE=<path>",
+    "trace_record": "{\"token\":\"<hex32>\",\"provider\":\"interface:<if>\"|\"proxy:<host:port>\",\"ts\":<ms>}",
+    "rotation": "at 2 MiB the live file is renamed to .1 (single previous generation kept)",
+    "udp": "not traced; gen_trace is TCP-only and UDP is explicitly reported as unknown, never mislabelled"
+  },
+  "security": {
+    "digest_authority": "engines/install.sh hardcodes both bundle and binary SHA-256; a modified MANIFEST.json cannot relax the gate",
+    "verify_before_write": true,
+    "atomic_install": "temp file in target dir + fsync + rename(2)",
+    "backup_before_replace": true,
+    "backup_retention": 3,
+    "auto_restart": false
+  }
+}

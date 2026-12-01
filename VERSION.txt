@@ -1,1 +1,1 @@
-Ver 2.145 (Duong phu NHIEU nguon: nhieu proxy / nhieu VPN / nhieu phien PPPoE chay qua glider round-robin + health check de chia tai, khong don vao 1 proxy; bang Chan co o "May ap dung" = all | 1,2,3-7,8,10)
+Ver 2.146 (Theo doi luong hien DUNG duong ra cua Luong phu: proxy = ip:port, VPN = ten tunnel, PPPoE = so phien; sua health-check cua pool glider bi bo qua nen failover khong chay)

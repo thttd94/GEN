@@ -2967,9 +2967,20 @@ tr.me-row > td:first-child{box-shadow:inset 4px 0 0 #22c55e}
       document.getElementById('flowRows').innerHTML = log.map(x =>
         `<tr style="border-bottom:1px solid #eef2f7;"><td style="white-space:nowrap;font-family:Consolas,monospace;">${x.open ? '<span title="đang mở" style="color:#16a34a">●</span> ' : ''}<span title="${esc(fullTs(x.ts))}">${hms(x.ts)}</span></td>` +
         `<td style="word-break:break-all;"><a href="#" class="flow-host" onclick="return flowAssignOpen(event,'${esc(x.host)}')" title="Bấm để gán tên miền này vào bảng định tuyến">${esc(x.host)}</a></td>` + (oneIp ? '' : `<td>${esc(x.ip)}</td>`) +
-        `<td style="color:${FLOW_COLOR[x.kind] || '#111'};font-weight:700;">${esc(FLOW_KIND[x.kind] || x.kind)} <span class="sub">${esc(x.out)}</span></td>` +
+        `<td style="color:${FLOW_COLOR[x.kind] || '#111'};font-weight:700;">${esc(FLOW_KIND[x.kind] || x.kind)} <span class="sub">${esc(flowViaText(x))}</span></td>` +
         `<td style="text-align:right;">${fmtMB(x.down)}</td><td style="text-align:right;">${fmtMB(x.up)}</td><td style="text-align:right;">${x.conns}</td></tr>`
       ).join('') || `<tr><td colspan="${oneIp ? 6 : 7}" class="sub">${q ? 'Không có dòng khớp.' : 'Chưa có kết nối nào.'}</td></tr>`;
+    }
+    // [Ver 2.146] Ten duong ra THAT cua ket noi: proxy -> ip:port, VPN -> ten tunnel,
+    // PPPoE -> pppoe:N. Khong xac dinh duoc (UDP / engine cu) => ghi ro 'chua ro'.
+    function flowViaText(x) {
+      const v = String((x && x.via) || '').trim();
+      if (v) {
+        if (v.indexOf('vpn-dev:') === 0) return 'VPN ' + v.slice(8);
+        if (v.indexOf('pppoe:') === 0) return 'PPPoE ' + v.slice(6);
+        return v;
+      }
+      return (x && x.kind === 'split') ? 'chưa rõ đường ra' : String((x && x.out) || '');
     }
     let flowQTimer = null;
     function flowSearch() { clearTimeout(flowQTimer); flowQTimer = setTimeout(() => loadFlow(true), 250); }

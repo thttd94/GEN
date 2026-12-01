@@ -1,0 +1,94 @@
+diff --git a/proxy/socks5/gen_trace.go b/proxy/socks5/gen_trace.go
+new file mode 100644
+index 0000000..a6e95e3
+--- /dev/null
++++ b/proxy/socks5/gen_trace.go
+@@ -0,0 +1,26 @@
++package socks5
++import (
++ "encoding/hex"
++ "encoding/json"
++ "net"
++ "os"
++ "path/filepath"
++ "sync"
++ "time"
++ "github.com/nadoo/glider/proxy"
++)
++var traceMu sync.Mutex
++func validTrace(s string) bool { if len(s)!=32 {return false}; _,e:=hex.DecodeString(s);return e==nil }
++func isLoopback(a net.Addr) bool { h,_,e:=net.SplitHostPort(a.String());return e==nil && net.ParseIP(h).IsLoopback() }
++// Each successful dial emits ONLY an opaque random token and sanitized provider identity.
++// Bounded rolling local file. Reader must handle rotation and never infer missing identities.
++func recordTrace(token string,d proxy.Dialer) {
++ path:=os.Getenv("GEN_TRACE_FILE");if path=="" {return}
++ label:="";if x,ok:=d.(interface{TraceIdentity() string});ok {label=x.TraceIdentity()}
++ if label=="" {return}
++ b,e:=json.Marshal(map[string]any{"token":token,"provider":label,"ts":time.Now().UnixMilli()});if e!=nil{return}
++ traceMu.Lock();defer traceMu.Unlock()
++ if st,e:=os.Stat(path);e==nil && st.Size()>2*1024*1024 {os.Rename(path,path+".1")}
++ os.MkdirAll(filepath.Dir(path),0700)
++ f,e:=os.OpenFile(path,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{return};defer f.Close();f.Write(append(b,'\n'))
++}
+diff --git a/proxy/socks5/server.go b/proxy/socks5/server.go
+index 41465a0..fc07758 100644
+--- a/proxy/socks5/server.go
++++ b/proxy/socks5/server.go
+@@ -60,7 +60,8 @@ func (s *Socks5) Serve(c net.Conn) {
+ 		c.SetKeepAlive(true)
+ 	}
+ 
+-	tgt, err := s.handshake(c)
++	var trace string
++ tgt, err := s.handshake(c, &trace)
+ 	if err != nil {
+ 		// UDP: keep the connection until disconnect then free the UDP socket
+ 		if err == socks.Errors[9] {
+@@ -87,6 +88,7 @@ func (s *Socks5) Serve(c net.Conn) {
+ 		return
+ 	}
+ 	defer rc.Close()
++ if trace != "" { recordTrace(trace, dialer) }
+ 
+ 	log.F("[socks5] %s <-> %s via %s", c.RemoteAddr(), tgt, dialer.Addr())
+ 
+@@ -193,7 +195,7 @@ func newSession(key string, src, dst net.Addr, srcPC *PktConn) *Session {
+ }
+ 
+ // Handshake fast-tracks SOCKS initialization to get target address to connect.
+-func (s *Socks5) handshake(c net.Conn) (socks.Addr, error) {
++func (s *Socks5) handshake(c net.Conn, trace *string) (socks.Addr, error) {
+ 	// Read RFC 1928 for request and reply structure and sizes
+ 	buf := pool.GetBuffer(socks.MaxAddrLen)
+ 	defer pool.PutBuffer(buf)
+@@ -251,12 +253,14 @@ func (s *Socks5) handshake(c net.Conn) (socks.Addr, error) {
+ 		pass := string(buf[:passLen])
+ 
+ 		// Verify
+-		if user != s.user || pass != s.password {
++		traceMode := s.user == "gen-trace-v1" && user == s.user && validTrace(pass) && isLoopback(c.RemoteAddr())
++ if traceMode { *trace = pass }
++ if !traceMode && (user != s.user || pass != s.password) {
+ 			_, err = c.Write([]byte{1, 1})
+ 			if err != nil {
+ 				return nil, err
+ 			}
+-			return nil, errors.New("auth failed, authinfo: " + user + ":" + pass)
++			return nil, errors.New("auth failed")
+ 		}
+ 
+ 		// Response auth state
+diff --git a/rule/forward.go b/rule/forward.go
+index 2304220..78a642e 100644
+--- a/rule/forward.go
++++ b/rule/forward.go
+@@ -204,3 +204,9 @@ func (f *Forwarder) Latency() int64 {
+ func (f *Forwarder) SetLatency(l int64) {
+ 	atomic.StoreInt64(&f.latency, l)
+ }
++
++// TraceIdentity never returns the URL, credentials, query or fragments.
++func (f *Forwarder) TraceIdentity() string {
++ if strings.HasPrefix(f.url,"direct://") {return "interface:"+f.intface}
++ u,e:=url.Parse(strings.Split(f.url,"#")[0]);if e!=nil || u.Host=="" {return ""};return "proxy:"+u.Host
++}

@@ -1,0 +1,7 @@
+# engines/ runtime state and installed artifacts.
+# The bundles in bin/ ARE tracked (they are the release payload).
+# Everything below is produced on the router by install.sh and must never be committed.
+state/
+glider-trace
+*.tmp.$$
+.gencore.*

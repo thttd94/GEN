@@ -1,0 +1,6 @@
+92da18196c9505e463b464ca8f577b8aef5354f5656a05667b2bc4b9a7f197eb  bin/gencore-trace-linux-amd64.gz
+c474d3bf5a74398c9b294eac29f5ee1afdbee98f5d67843287f3f188d322f7f0  bin/glider-trace-linux-amd64.gz
+7b92b3aa1d8303ae9d60b98b462a6f46f2fa106c113cbd8a7079be7de2dce6c8  patches/sing-box-v1.11.6-gen-trace.patch
+402c0edaf974062a699ca053c15aae08998dd48e49ae618fdbd5b249d2708325  patches/glider-v0.16.4-gen-trace.patch
+bb3805862b583aee73ad6f7805ec634747a37257a637a3069857843f05ea589c  licenses/LICENSE-sing-box.txt
+53927bd0b739d38c87a0a82236fd9b070c2dfff11c0c119be50372005d5047ad  licenses/LICENSE-glider.txt

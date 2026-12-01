@@ -1,0 +1,85 @@
+diff --git a/adapter/inbound.go b/adapter/inbound.go
+index 173dd0e..dd065c6 100644
+--- a/adapter/inbound.go
++++ b/adapter/inbound.go
+@@ -50,6 +50,7 @@ type InboundContext struct {
+ 	Destination M.Socksaddr
+ 	User        string
+ 	Outbound    string
++	GenTrace string
+ 
+ 	// sniffer
+ 
+diff --git a/experimental/clashapi/trafficontrol/tracker.go b/experimental/clashapi/trafficontrol/tracker.go
+index e324be2..0780ba2 100644
+--- a/experimental/clashapi/trafficontrol/tracker.go
++++ b/experimental/clashapi/trafficontrol/tracker.go
+@@ -66,6 +66,7 @@ func (t TrackerMetadata) MarshalJSON() ([]byte, error) {
+ 	}
+ 	return json.Marshal(map[string]any{
+ 		"id": t.ID,
++ "genTrace": t.Metadata.GenTrace,
+ 		"metadata": map[string]any{
+ 			"network":         t.Metadata.Network,
+ 			"type":            inbound,
+diff --git a/protocol/socks/outbound.go b/protocol/socks/outbound.go
+index 0632f08..0b144f4 100644
+--- a/protocol/socks/outbound.go
++++ b/protocol/socks/outbound.go
+@@ -32,6 +32,9 @@ type Outbound struct {
+ 	client    *socks.Client
+ 	resolve   bool
+ 	uotClient *uot.Client
++ genDialer N.Dialer
++ genServer M.Socksaddr
++ genTrace bool
+ }
+ 
+ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.SOCKSOutboundOptions) (adapter.Outbound, error) {
+@@ -52,6 +55,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
+ 	outbound := &Outbound{
+ 		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeSOCKS, tag, options.Network.Build(), options.DialerOptions),
+ 		router:  router,
++ genDialer: outboundDialer,
++ genServer: options.ServerOptions.Build(),
++ genTrace: tag == "gen_split" && options.Username == "gen-trace-v1" && options.ServerOptions.Build().Addr.IsLoopback(),
+ 		logger:  logger,
+ 		client:  socks.NewClient(outboundDialer, options.ServerOptions.Build(), version, options.Username, options.Password),
+ 		resolve: version == socks.Version4,
+@@ -89,7 +95,11 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination
+ 		}
+ 		return N.DialSerial(ctx, h.client, network, destination, destinationAddresses)
+ 	}
+-	return h.client.DialContext(ctx, network, destination)
++	if h.genTrace && N.NetworkName(network) == N.NetworkTCP && metadata.GenTrace != "" {
++ client := socks.NewClient(h.genDialer, h.genServer, socks.Version5, "gen-trace-v1", metadata.GenTrace)
++ return client.DialContext(ctx, network, destination)
++ }
++ return h.client.DialContext(ctx, network, destination)
+ }
+ 
+ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+diff --git a/route/route.go b/route/route.go
+index 834d342..80db2d9 100644
+--- a/route/route.go
++++ b/route/route.go
+@@ -2,6 +2,8 @@ package route
+ 
+ import (
+ 	"context"
++ "crypto/rand"
++ "encoding/hex"
+ 	"errors"
+ 	"net"
+ 	"net/netip"
+@@ -140,6 +142,10 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
+ 	for _, buffer := range buffers {
+ 		conn = bufio.NewCachedConn(conn, buffer)
+ 	}
++	if selectedOutbound.Tag() == "gen_split" {
++ var token [16]byte
++ if _, err := rand.Read(token[:]); err == nil { metadata.GenTrace = hex.EncodeToString(token[:]) }
++ }
+ 	if r.tracker != nil {
+ 		conn = r.tracker.RoutedConnection(ctx, conn, metadata, selectedRule, selectedOutbound)
+ 	}

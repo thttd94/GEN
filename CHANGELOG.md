@@ -1,3 +1,16 @@
+## Ver 2.146 - 2026-12-02
+- **Theo dõi luồng: hiện ĐÚNG đường ra của Luồng phụ** (anh Thai: "đang bị hạn chế là ở theo dõi luồng đường đi chỉ báo luồng phụ không rõ là đi đường nào; ví dụ anh đang chọn 10 VPN cho đường phụ thì không biết nó đang đi qua VPN nào"; sau đó chốt: "nếu luồng phụ anh chọn proxy thì hiển thị tên proxy là được chỉ cần hiển thị ip:port thôi").
+  - Cột **Đường đi** giờ ghi cụ thể: `Luồng phụ VPN xv-2`, `Luồng phụ 14.242.70.79:15079`, `Luồng phụ PPPoE 5`.
+  - Proxy chỉ hiện `ip:port` — **không** hiện user/mật khẩu.
+  - Không xác định được (UDP, hoặc engine chưa cài) thì ghi **"chưa rõ đường ra"**, tuyệt đối không đoán.
+- **Cơ chế**: mỗi kết nối TCP qua `gen_split` sinh token 128-bit ngẫu nhiên, gửi kèm sang pool glider qua xác thực SOCKS5 nội bộ (`127.0.0.1`). Glider ghi `token -> nhãn` đã làm sạch vào `/tmp/gen_pool/trace_17100.log`; app đọc file này gắn nhãn chính xác cho từng dòng, giữ nguyên nhãn theo kết nối (không đổi khi VPN đổi đường sau đó).
+  - Đã loại bỏ hoàn toàn cách ghép theo tên miền/thời gian: khi nhiều máy cùng truy cập một đích, cách đó gán nhầm.
+  - Đo trên Gen10: 12 kết nối đồng thời tới **cùng một đích** → 12 token khớp đúng 12 bản ghi glider, 12/12 request thành công, 0 nhãn sai. Proxy: 2 upstream `192.10.0.1:17131/17132` → nhãn đúng từng `ip:port`, chia đúng round-robin.
+- **Sửa lỗi thật của bản 2.145**: `healthcheck=` đặt trong fragment `forward=...#healthcheck=...` **bị glider v0.16.4 bỏ qua âm thầm** (glider chỉ đọc `priority` và `interface` trong fragment). Hệ quả: đường chết KHÔNG bị loại, failover không chạy như đã báo. Nay dùng option nhóm `check=tcp://1.1.1.1:443` — glider thực sự dùng.
+- **Sửa lỗi nhận diện tiến trình pool**: trước đây so khớp tên tiến trình kết thúc bằng `/glider`; khi chạy binary riêng `engines/glider-trace` thì không thấy pool đang chạy nên báo "glider không listen được cổng 17100".
+- **Kèm bộ máy đã vá** trong `engines/` (sing-box v1.11.6 rev `a530e424`, glider v0.16.4 rev `0d75bbda`), có `install.sh` kiểm tra SHA-256 + `gencore check` trước khi thay, tự sao lưu và có `--rollback`. App chỉ bật kênh token khi xác minh đúng SHA-256 engine đã cài, nên chạy engine cũ vẫn an toàn.
+- **Giới hạn đã biết**: UDP chưa có token (hiện "chưa rõ"); chỉ đóng gói x86_64.
+
 ## Ver 2.145 - 2026-12-01
 - **Duong phu NHIEU nguon** (anh Thai: "proxy nhap vao nhieu proxy moi proxy moi hang ... cho no chay random tranh don vao 1 proxy gay nghen; tuong tu doi voi VPN"):
   - Bang "Di qua Luong phu" gio cho chon NHIEU duong cung luc: proxy nhieu dong (moi dong 1 proxy), VPN tich nhieu tunnel, PPPoE nhap nhieu so phien (1,2,3-7).

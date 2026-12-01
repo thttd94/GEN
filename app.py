@@ -3047,6 +3047,16 @@ POOL_TAG = 'gen_split_pool'
 POOL_PORT = 17100
 POOL_MAX = 24
 POOL_DIR = '/tmp/gen_pool'
+POOL_TRACE = '/tmp/gen_pool/trace_17100.log'
+# [Ver 2.146] User co dinh = kenh bao token; password that la token tung ket noi.
+TRACE_USER = 'gen-trace-v1'
+TRACE_PASS = 'reserved'
+_TRACE_MAP = {'mtime': -1.0, 'size': -1, 'data': {}}
+_TRACE_LOCK = threading.Lock()
+# [Ver 2.146] Ban glider co ghi trace (kem theo goi update); thieu thi dung glider he thong.
+POOL_GLIDER_BIN = str(BASE_DIR / 'engines' / 'glider-trace')
+if not os.path.exists(POOL_GLIDER_BIN):
+    POOL_GLIDER_BIN = 'glider'
 
 def pool_port(cfg=None):
     """Cong SOCKS5 noi bo cua pool (co dinh 1 pool / router)."""
@@ -3096,6 +3106,24 @@ def _pool_pppoe_url(sid, socks, host):
     if usr or pw:
         return 'socks5://%s:%s@%s:%d' % (_pool_url_quote(usr), _pool_url_quote(pw), h, prt)
     return 'socks5://%s:%d' % (h, prt)
+
+def _pool_label(url):
+    """[Ver 2.146] Nhan CÔNG KHAI cho 1 upstream: khong bao gio chua user/mat khau.
+    proxy -> 'ip:port' | vpn -> ten tunnel | pppoe -> 'pppoe:N'."""
+    u = str(url or '').strip()
+    if not u:
+        return ''
+    if u.startswith('direct://'):
+        m = re.search(r'interface=([A-Za-z0-9_.-]+)', u)
+        return ('vpn-dev:' + m.group(1)) if m else 'direct'
+    try:
+        from urllib.parse import urlparse as _up
+        p = _up(u)
+        if p.hostname:
+            return '%s:%d' % (p.hostname, p.port or 0)
+    except Exception:
+        pass
+    return ''
 
 def pool_providers(target, cfg=None):
     """Danh sach URL upstream cua duong phu.
@@ -3157,16 +3185,12 @@ def pool_providers(target, cfg=None):
     return out, bad
 
 def _pool_forward_arg(url):
-    """Them health check cho tung upstream.
-    VPN di thang trong tunnel: check mac dinh cua glider
-    (http://www.msftconnecttest.com) co the bi nha mang VPN chan => dung tcp check
-    toi 1.1.1.1:443, chi can TCP bat tay duoc la coi la song."""
-    u = str(url or '')
-    if 'healthcheck=' in u:
-        return u
-    if u.startswith('direct://#interface='):
-        return u + '&healthcheck=tcp://1.1.1.1:443'
-    return u
+    """URL upstream cho glider `forward=`.
+    [Ver 2.146] KHONG con chen `healthcheck=` vao fragment: glider v0.16.4 chi doc
+    `priority` va `interface` trong fragment (rule/forward.go parseOption), nen
+    `healthcheck=` bi bo qua am tham => failover khong hoat dong nhu tuong.
+    Kiem tra song/gchet nay chuyen sang option nhom `check=` trong pool_render_config."""
+    return str(url or '')
 
 def pool_render_config(cfg=None):
     """Noi dung file cau hinh glider cho pool. Tra ve (path, text) hoac ('', '')."""
@@ -3177,8 +3201,18 @@ def pool_render_config(cfg=None):
     port = pool_port(cfg)
     # glider doc file cau hinh theo dang key=value, KHONG duoc co khoang trang quanh '='
     # (do thuc te Gen10 2026-12-01: 'listen = ...' => 'flag provided but not defined: -listen ').
-    lines = ['listen=socks5://127.0.0.1:%d' % port,
+    # [Ver 2.146] Pool nghe voi user `gen-trace-v1` de glider nhan duoc token dinh danh
+    # ket noi (mat khau that la token 32 hex do gencore sinh). Chi nghe 127.0.0.1.
+    # CHI bat khi engine da co trace; neu khong, gencore cu khong gui auth => pool chet.
+    if engine_trace_ready():
+        _listen = 'socks5://%s:%s@127.0.0.1:%d' % (TRACE_USER, TRACE_PASS, port)
+    else:
+        _listen = 'socks5://127.0.0.1:%d' % port
+    lines = ['listen=%s' % _listen,
              'strategy=rr',
+             # [Ver 2.146] `check=` la option NHOM cua glider: tcp bat tay duoc la song.
+             # Truoc day dat trong fragment forward => glider bo qua => khong loai duong chet.
+             'check=tcp://1.1.1.1:443',
              'checkinterval=15',
              'checktimeout=8',
              'dialtimeout=5']
@@ -3196,7 +3230,9 @@ def pool_running_pids(port):
             if (':%d ' % port) not in line:
                 continue
             for tok in line.split():
-                if tok.endswith('/glider'):
+                # [Ver 2.146] pool co the chay binary rieng 'engines/glider-trace',
+                # khong con dung ten 'glider' => so khop theo ten bat dau bang glider.
+                if tok.endswith('/glider') or '/glider-trace' in tok:
                     try:
                         pids.append(int(tok.split('/', 1)[0]))
                     except Exception:
@@ -3245,7 +3281,15 @@ def pool_apply(cfg=None, wait=True):
                 break
     try:
         log = open('%s/pool_%d.log' % (POOL_DIR, port), 'ab')
-        subprocess.Popen(['glider', '-config', path], stdout=log, stderr=log)
+        # [Ver 2.146] glider ghi token -> nhan duong ra (da lam sach) vao file nay de
+        # app gan dung tung ket noi. Khong chua user/mat khau.
+        _env = dict(os.environ)
+        try:
+            Path(POOL_TRACE).parent.mkdir(parents=True, exist_ok=True)
+            _env['GEN_TRACE_FILE'] = POOL_TRACE
+        except Exception:
+            pass
+        subprocess.Popen([POOL_GLIDER_BIN, '-config', path], stdout=log, stderr=log, env=_env)
     except Exception as e:
         out.update(ok=False, error='khong chay duoc glider: %s' % str(e)[:120])
         return out
@@ -3281,6 +3325,31 @@ def pool_stop(cfg=None):
     except Exception:
         pass
     return {'ok': True, 'stopped': killed, 'port': port}
+
+ENGINE_STATE = BASE_DIR / 'engines' / 'state' / 'installed.env'
+ENGINE_GENCORE_SHA = '52c2e7ffe4fd7181ee147a424b61af45e931a9abf60cdc2818547a6ffbeb6a78'
+_ENGINE_READY = {'at': 0.0, 'ok': False}
+
+def engine_trace_ready():
+    """[Ver 2.146] True khi /usr/bin/gencore DANG chay la ban co gan token (genTrace).
+    Doc state do engines/install.sh ghi va doi chieu SHA-256 cua file that.
+    Cache 30s de khong stat theo tung request; KHONG doan."""
+    now = time.time()
+    if now - _ENGINE_READY['at'] < 30:
+        return _ENGINE_READY['ok']
+    ok = False
+    try:
+        txt = ENGINE_STATE.read_text(encoding='utf-8', errors='replace')
+        vals = dict(line.split('=', 1) for line in txt.splitlines() if '=' in line)
+        want = (vals.get('gencore_sha256') or '').strip()
+        path = (vals.get('gencore_path') or '/usr/bin/gencore').strip()
+        if want:
+            h = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            ok = (h == want)
+    except Exception:
+        ok = False
+    _ENGINE_READY.update(at=now, ok=ok)
+    return ok
 
 def split_pool_state(cfg=None):
     """Trang thai pool de GUI hien thi."""
@@ -3350,8 +3419,15 @@ def build_split_outbound(target, old=None, cfg=None):
         if not _pr.get('running'):
             raise ValueError('Khong mo duoc cong chia tai %s cho %d duong phu: %s'
                              % (_pr.get('port'), len(_urls), _pr.get('error') or 'loi khong ro'))
-        return {'tag': SPLIT_TAG, 'type': 'socks', 'server': '127.0.0.1',
-                'server_port': int(_pr['port']), 'version': '5'}
+        # [Ver 2.146] username/password o day chi mo duong bao token cho gencore da patch;
+        # gencore chua patch se gui dung 'reserved' => glider tu choi => pool hong.
+        # Vi vay chi bat khi da cai engine co trace (xem engine_trace_ready()).
+        _ob = {'tag': SPLIT_TAG, 'type': 'socks', 'server': '127.0.0.1',
+               'server_port': int(_pr['port']), 'version': '5'}
+        if engine_trace_ready():
+            _ob['username'] = TRACE_USER
+            _ob['password'] = TRACE_PASS
+        return _ob
     if tl == 'block':
         return {'tag': SPLIT_TAG, 'type': 'block'}
     if tl == 'wan':
@@ -4731,6 +4807,79 @@ def ensure_flow_api(data, cfg=None):
     except Exception:
         return 0
 
+def split_trace_map():
+    """[Ver 2.146] token -> nhan duong ra that (ip:port proxy / ten VPN / pppoe:N).
+    Doc lai khi file trace doi kich thuoc; giu toi da 5000 muc moi nhat."""
+    path = POOL_TRACE
+    try:
+        st = os.stat(path)
+    except Exception:
+        return {}
+    with _TRACE_LOCK:
+        same = (st.st_mtime == _TRACE_MAP['mtime'] and st.st_size == _TRACE_MAP['size'])
+        if same:
+            return _TRACE_MAP['data']
+        data = dict(_TRACE_MAP['data']) if st.st_size >= _TRACE_MAP['size'] else {}
+        try:
+            with open(path, 'r', encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        o = json.loads(line)
+                    except Exception:
+                        continue
+                    tok, lab = str(o.get('token') or ''), str(o.get('provider') or '')
+                    if tok and lab:
+                        data[tok] = lab
+            while len(data) > 5000:
+                data.pop(next(iter(data)))
+        except Exception:
+            pass
+        _TRACE_MAP.update(mtime=st.st_mtime, size=st.st_size, data=data)
+        return data
+
+_DEV_NAME_CACHE = {'at': 0.0, 'map': {}}
+
+def _dev_name_map():
+    """[Ver 2.146] dev (tun72) -> ten VPN (xv-2). Cache 60s."""
+    now = time.time()
+    if now - _DEV_NAME_CACHE['at'] < 60:
+        return _DEV_NAME_CACHE['map']
+    m = {}
+    try:
+        for t in vpn_status_json() or []:
+            if isinstance(t, dict):
+                d = str(t.get('dev') or '').strip()
+                n = str(t.get('name') or '').strip()
+                if d and n:
+                    m[d] = n
+    except Exception:
+        pass
+    _DEV_NAME_CACHE.update(at=now, map=m)
+    return m
+
+def _trace_label(tok):
+    """Nhan hien thi cho 1 ket noi. '' = khong biet (KHONG doan)."""
+    t = str(tok or '')
+    if not t:
+        return ''
+    try:
+        raw = split_trace_map().get(t, '') or ''
+    except Exception:
+        raw = ''
+    if not raw:
+        return ''
+    # glider: 'interface:tun72' -> ten VPN; 'pppoe:N'/'proxy:ip:port' giu nguyen
+    if raw.startswith('interface:'):
+        dev = raw.split(':', 1)[1]
+        name = _dev_name_map().get(dev, '')
+        return 'vpn-dev:' + (name or dev)
+    if raw.startswith('proxy:'):
+        return raw.split(':', 1)[1]
+    return raw
+
 def _flow_kind(chain):
     c = str(chain or '')
     # [Ver 2.139b] may gan VPN (doc tu conntrack) => kind 'vpn' de GUI to mau rieng
@@ -4777,7 +4926,7 @@ def _flow_start_ts(s, now):
 def flow_log_new():
     return {'rows': [], 'idx': {}, 'cid': {}, 'seq': 0}
 
-def _flow_log_open(log, cid, c, ip, host, chain, now):
+def _flow_log_open(log, cid, c, ip, host, chain, now, label=''):
     ts = _flow_start_ts(c.get('start'), now)
     # [Ver 2.138] Moi ket noi = 1 dong rieng (key theo cid). Truoc day gop theo (giay, ip, host, chain)
     # nen nhieu ket noi mo cung giay bi tron thanh 1 dong, khong con chi tiet tung ket noi.
@@ -4785,7 +4934,7 @@ def _flow_log_open(log, cid, c, ip, host, chain, now):
     if e is None:
         log['seq'] += 1
         e = {'seq': log['seq'], 'ts': ts, 'ip': ip, 'host': host, 'out': chain, 'kind': _flow_kind(chain),
-             'up': 0, 'down': 0, 'conns': 0, 'open': 0, 'cid': cid}
+             'via': str(label or ''), 'up': 0, 'down': 0, 'conns': 0, 'open': 0, 'cid': cid}
         log['idx'][cid] = e
         log['rows'].append(e)
         if len(log['rows']) > FLOW_LOG_MAX:
@@ -4816,11 +4965,14 @@ def flow_ingest(snapshot, agg, last, log=None, now=None):
         host = str(md.get('host') or '') or str(md.get('destinationIP') or '')
         chains = c.get('chains') or []
         chain = str(chains[0]) if chains else ''
+        # [Ver 2.146] Nhan duong ra THAT cua rieng ket noi nay qua token glider.
+        # Khong co token (UDP / engine cu) => rong; GUI ghi 'chua ro', KHONG doan.
+        label = _trace_label(c.get('genTrace'))
         up, down = int(c.get('upload') or 0), int(c.get('download') or 0)
         pu, pd = last.get(cid, (0, 0))
         du, dd = max(0, up - pu), max(0, down - pd)
         last[cid] = (up, down)
-        key = (ip, host, chain)
+        key = (ip, host, chain, label)
         a = agg.get(key)
         if a is None:
             if len(agg) >= FLOW_MAX_KEYS:
@@ -4840,7 +4992,7 @@ def flow_ingest(snapshot, agg, last, log=None, now=None):
         if log is not None:
             e = log['cid'].get(cid)
             if e is None:
-                e = _flow_log_open(log, cid, c, ip, host, chain, now)
+                e = _flow_log_open(log, cid, c, ip, host, chain, now, label)
             e['up'] += du
             e['down'] += dd
         if cid not in a['ids']:
@@ -4871,7 +5023,7 @@ def flow_log_query(log, ip='', q='', limit=500, since=None):
         if since and float(e['ts']) < since:
             continue
         if q:
-            hay = ' '.join((e['host'], e['ip'], e['out'], e['kind'],
+            hay = ' '.join((e['host'], e['ip'], e['out'], e['kind'], str(e.get('via') or ''),
                             time.strftime('%H:%M:%S', time.localtime(e['ts'])))).lower()
             if q not in hay:
                 continue
@@ -5392,7 +5544,10 @@ def traffic_sample():
 def flow_summary(agg, ip=''):
     ip = str(ip or '').strip()
     rows, totals = [], {'proxy': 0, 'split': 0, 'bypass': 0, 'direct': 0, 'vpn': 0, 'other': 0}
-    for (sip, host, chain), a in agg.items():
+    for _key, a in agg.items():
+        sip, host, chain = _key[0], _key[1], _key[2]
+        via = _key[3] if len(_key) > 3 else ''
+
         if ip and sip != ip:
             continue
         b = a['up'] + a['down']
@@ -5400,7 +5555,8 @@ def flow_summary(agg, ip=''):
         # KHONG di qua proxy => neu tinh lai bang _flow_kind se ra 'proxy', sai duong).
         k = str(a.get('kind') or '') or _flow_kind(chain)
         totals[k] += b
-        rows.append({'ip': sip, 'host': host, 'out': chain, 'kind': k, 'up': a['up'], 'down': a['down'], 'bytes': b, 'conns': a['conns']})
+        rows.append({'ip': sip, 'host': host, 'out': chain, 'via': via, 'kind': k,
+                     'up': a['up'], 'down': a['down'], 'bytes': b, 'conns': a['conns']})
     rows.sort(key=lambda r: -r['bytes'])
     return rows[:5000], totals
 
