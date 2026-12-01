@@ -9,6 +9,7 @@
 - **Sửa lỗi thật của bản 2.145**: `healthcheck=` đặt trong fragment `forward=...#healthcheck=...` **bị glider v0.16.4 bỏ qua âm thầm** (glider chỉ đọc `priority` và `interface` trong fragment). Hệ quả: đường chết KHÔNG bị loại, failover không chạy như đã báo. Nay dùng option nhóm `check=tcp://1.1.1.1:443` — glider thực sự dùng.
 - **Sửa lỗi nhận diện tiến trình pool**: trước đây so khớp tên tiến trình kết thúc bằng `/glider`; khi chạy binary riêng `engines/glider-trace` thì không thấy pool đang chạy nên báo "glider không listen được cổng 17100".
 - **Kèm bộ máy đã vá** trong `engines/` (sing-box v1.11.6 rev `a530e424`, glider v0.16.4 rev `0d75bbda`), có `install.sh` kiểm tra SHA-256 + `gencore check` trước khi thay, tự sao lưu và có `--rollback`. App chỉ bật kênh token khi xác minh đúng SHA-256 engine đã cài, nên chạy engine cũ vẫn an toàn.
+- **Bổ sung (2.146b)**: trường hợp đường phụ chỉ có **1 nguồn** thì KHÔNG dùng pool nên không có token. Khi đó nhãn lấy trực tiếp từ cấu hình đang chạy (đúng, không suy đoán): `vpn:xv-2` -> `VPN xv-2`, `proxy` -> `ip:port`, `pppoe:5` -> `PPPoE 5`, `wan` -> `WAN`. Nếu cấu hình từ 2 nguồn trở lên mà thiếu token thì vẫn ghi "chưa rõ đường ra".
 - **Giới hạn đã biết**: UDP chưa có token (hiện "chưa rõ"); chỉ đóng gói x86_64.
 
 ## Ver 2.145 - 2026-12-01
