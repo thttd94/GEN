@@ -1139,7 +1139,7 @@ tr.me-row > td:first-child{box-shadow:inset 4px 0 0 #22c55e}
         <tr data-rowkey="${esc(checkKey(row))}"${isMe(row) ? ' class="me-row"' : ''}>
           <td>${(currentPage - 1) * ps + idx + 1}</td>
           <td class="mono">${esc(row.mac || '')}</td>
-          <td class="mono">${esc(row.ip)}${isMe(row) ? ' <span class="me-tag" title="Thiết bị bạn đang dùng để mở GUI">MÁY BẠN</span>' : ''}</td>
+          <td class="mono"><a href="http://${esc(row.ip)}:46952/screen.html" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:none" title="Mo man hinh thiet bi" onclick="event.stopPropagation()">${esc(row.ip)}</a>${isMe(row) ? ' <span class="me-tag" title="Thiết bị bạn đang dùng để mở GUI">MÁY BẠN</span>' : ''}</td>
           <td><span class="badge ${row.status === 'online' ? 'online' : 'offline'}">${esc(row.status || 'offline')}</span></td>
           <td class="mono">${esc(row.machine || '')}</td>
           <td>
