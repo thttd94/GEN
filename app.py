@@ -3330,6 +3330,39 @@ ENGINE_STATE = BASE_DIR / 'engines' / 'state' / 'installed.env'
 ENGINE_GENCORE_SHA = '52c2e7ffe4fd7181ee147a424b61af45e931a9abf60cdc2818547a6ffbeb6a78'
 _ENGINE_READY = {'at': 0.0, 'ok': False}
 
+_SINGLE_LBL = {'at': 0.0, 'label': ''}
+
+def split_single_label():
+    """[Ver 2.146] Nhan duong ra khi duong phu CHI co 1 nguon (khong dung pool nen
+    khong co token). Lay dung tu cau hinh dang chay, khong suy dien.
+    '' = khong xac dinh duoc (vd nhieu nguon ma thieu token)."""
+    now = time.time()
+    if now - _SINGLE_LBL['at'] < 15:
+        return _SINGLE_LBL['label']
+    label = ''
+    try:
+        cfg = get_split_config()
+        t = str(cfg.get('target') or '').strip()
+        tl = t.lower()
+        urls, _bad = pool_providers(tl, cfg)
+        if len(urls) < 2:
+            if tl.startswith('vpn:'):
+                name = t.split(':', 1)[1].strip()
+                label = ('vpn-dev:' + name) if name else ''
+            elif tl.startswith('pppoe:'):
+                sid = tl.split(':', 1)[1].strip()
+                label = ('pppoe:' + sid) if sid.isdigit() else ''
+            elif tl == 'proxy':
+                px = cfg.get('proxy') or {}
+                if isinstance(px, dict) and px.get('server'):
+                    label = '%s:%s' % (px['server'], px.get('port') or 0)
+            elif tl == 'wan':
+                label = 'WAN'
+    except Exception:
+        label = ''
+    _SINGLE_LBL.update(at=now, label=label)
+    return label
+
 def engine_trace_ready():
     """[Ver 2.146] True khi /usr/bin/gencore DANG chay la ban co gan token (genTrace).
     Doc state do engines/install.sh ghi va doi chieu SHA-256 cua file that.
@@ -4968,6 +5001,9 @@ def flow_ingest(snapshot, agg, last, log=None, now=None):
         # [Ver 2.146] Nhan duong ra THAT cua rieng ket noi nay qua token glider.
         # Khong co token (UDP / engine cu) => rong; GUI ghi 'chua ro', KHONG doan.
         label = _trace_label(c.get('genTrace'))
+        if not label and chain == SPLIT_TAG:
+            # [Ver 2.146] 1 nguon => khong co pool/token nhung duong ra van xac dinh tu cau hinh.
+            label = split_single_label()
         up, down = int(c.get('upload') or 0), int(c.get('download') or 0)
         pu, pd = last.get(cid, (0, 0))
         du, dd = max(0, up - pu), max(0, down - pd)
