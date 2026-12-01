@@ -3632,6 +3632,10 @@ const connSet = (id, a) => {
   $c(id).value = out.join('\n');
 };
 let connVpnCache = [];
+// [Ver 2.146] So proxy DA LUU cua duong phu. Khai bao o pham vi module vi ham
+// luu (connSave) can doc lai; truoc day la `const` ben trong ham load nen
+// bam Luu voi o proxy trong se nem ReferenceError.
+let connPxSaved = 0;
 function connMsg(t, cls) { const m = $c('connMsg'); m.textContent = t; m.className = cls || ''; }
 // [Ver 2.145] Trang thai cong chia tai (glider round robin) cua duong phu.
 function connPoolPaint(pool) {
@@ -3970,11 +3974,10 @@ async function openConnPanel() {
     // (socks5://user:***@host:port) => dien lai roi bam Luu se GHI DE mat khau that.
     // Giu nguyen cach cu: o nhap de trong, chi hien dong nhac 'Dang luu: ...'.
     $c('connFixedPx').value = '';
-    const _pxSaved = (sp.proxies || []).length || (sp.proxy ? 1 : 0);
-    $c('connFixedPxCur').textContent = _pxSaved
-      ? ('Dang luu ' + _pxSaved + ' proxy' + (_pxSaved > 1 ? ' (chia tai)' : '') + '. De trong neu khong doi.')
+    connPxSaved = (sp.proxies || []).length || (sp.proxy ? 1 : 0);
+    $c('connFixedPxCur').textContent = connPxSaved
+      ? ('Dang luu ' + connPxSaved + ' proxy' + (connPxSaved > 1 ? ' (chia tai)' : '') + '. De trong neu khong doi.')
       : '';
-    $c('connFixedPxCur').textContent = sp.proxy ? ('Dang luu: ' + sp.proxy + '.') : '';
     connPoolPaint(sp.pool);
     if ($c('rtMach-block')) $c('rtMach-block').value = ((rt.block || {}).machines || 'all');
     const tl = t === 'block' ? 'chặn' : t === 'wan' ? 'mạng chính' : t === 'proxy' ? 'proxy nhập tay' : vpn ? 'VPN ' + vpn : t.startsWith('pppoe:') ? 'PPPoE #' + t.slice(6) : 'chưa chọn đường';
@@ -4037,7 +4040,7 @@ async function saveConn() {
       if (_bad.length) { connShowTab('route', true); $c('connFixedPx').focus(); return connMsg('Proxy sai dang: ' + _bad.slice(0, 3).join(', ') + '. Can host:port hoac host:port:user:pass.', 'err'); }
       split.proxies = _rows; split.proxy_type = $c('connFixedPxType').value;
       split.proxy = _rows[0];
-    } else if (!_pxSaved) {
+    } else if (!connPxSaved) {
       connShowTab('route', true); $c('connFixedPx').focus();
       return connMsg('Bang "Di qua Luong phu" chon "Proxy nhap tay" nhung chua co proxy nao. Nhap moi dong mot proxy: host:port hoac host:port:user:pass.', 'err');
     }
