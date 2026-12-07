@@ -62,6 +62,17 @@ _put() {
   fi
 }
 
+if [ -d /usr/share/luci/menu.d ] && [ -d "$SRC_ETC/xv-export" ]; then
+  xv_before=$CHANGED
+  _put "$SRC_ETC/xv-export/acl.json" /usr/share/rpcd/acl.d/gen-xv-export.json 644 || exit 1
+  _put "$SRC_ETC/xv-export/menu.json" /usr/share/luci/menu.d/gen-xv-export.json 644 || exit 1
+  _put "$SRC_ETC/xv-export/view.js" /www/luci-static/resources/view/system/xv-export.js 644 || exit 1
+  if [ "$CHANGED" != "$xv_before" ]; then
+    rm -f /tmp/luci-indexcache*
+    /etc/init.d/rpcd reload || exit 1
+  fi
+fi
+
 echo "=== 1) kill-switch ==="
 _put "$SRC_ETC/genrouter_killswitch.sh" /etc/genrouter_killswitch.sh 755
 

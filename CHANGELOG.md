@@ -1,3 +1,6 @@
+## Ver 2.147 - 2026-12-07
+- Xuất và nạp tài khoản ExpressVPN ở trang /vpn, không thay đổi tunnel hay gán máy. Xuất JSON qua phiên quản trị LuCI.
+
 ## Ver 2.146 - 2026-12-02
 - **Theo dõi luồng: hiện ĐÚNG đường ra của Luồng phụ** (anh Thai: "đang bị hạn chế là ở theo dõi luồng đường đi chỉ báo luồng phụ không rõ là đi đường nào; ví dụ anh đang chọn 10 VPN cho đường phụ thì không biết nó đang đi qua VPN nào"; sau đó chốt: "nếu luồng phụ anh chọn proxy thì hiển thị tên proxy là được chỉ cần hiển thị ip:port thôi").
   - Cột **Đường đi** giờ ghi cụ thể: `Luồng phụ VPN xv-2`, `Luồng phụ 14.242.70.79:15079`, `Luồng phụ PPPoE 5`.

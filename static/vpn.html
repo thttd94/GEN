@@ -187,6 +187,11 @@
       <textarea id="xv-cred" rows="2" autocomplete="off" spellcheck="false" placeholder="user|pass|key" style="width:100%"></textarea>
       <div style="display:flex;gap:6px;margin-top:6px"><button type="button" onclick="xvSaveCreds()">Lưu tài khoản</button>
         <button type="button" onclick="xvDelCred()" title="Xoá tài khoản đã lưu đang chọn">Xoá tài khoản đã chọn</button></div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button type="button" onclick="openXvExport()">Xuất tài khoản</button>
+        <button type="button" onclick="document.getElementById('xv-import').click()">Nạp tài khoản</button>
+        <input type="file" id="xv-import" accept=".json,application/json" hidden onchange="importXvAccounts(this)">
+      </div>
       <label for="xv-acc">Chọn tài khoản <span class="muted" id="xv-saved-n"></span></label>
       <select id="xv-acc" style="width:100%"></select>
       <label for="xv-q">Tìm quốc gia / thành phố / host</label>
@@ -272,6 +277,27 @@ async function loadWanIps() {
 }
 setInterval(loadWanIps, 60000);
 
+function openXvExport() {
+  const url = new URL('/cgi-bin/luci/admin/system/xv-export', location.href);
+  url.protocol = 'http:';
+  url.port = '8880';
+  window.open(url.href, '_blank', 'noopener');
+}
+async function importXvAccounts(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 512 * 1024) throw new Error('File vượt quá 512 KB');
+    const backup = JSON.parse(await file.text());
+    if (backup.format !== 'expressvpn-accounts-v1' || !Array.isArray(backup.accounts))
+      throw new Error('Không phải file xuất tài khoản ExpressVPN');
+    if (!confirm('Nạp ' + backup.accounts.length + ' tài khoản? Trùng tên sẽ cập nhật, các tài khoản khác giữ nguyên.')) return;
+    const r = await api('xv-creds-import', {accounts: backup.accounts});
+    if (!r.ok) throw new Error(r.error || 'Không nạp được');
+    XV_SAVED = r.creds; xvRenderAcc(); log('Đã nạp ' + r.saved + ' tài khoản ExpressVPN.');
+  } catch (e) { log('Lỗi nạp tài khoản: ' + e.message); }
+}
 async function api(action, extra={}) {
   const r = await fetch('/api/vpn/action', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify(Object.assign({action}, extra))});

@@ -1,0 +1,1 @@
+{"admin/system/xv-export": {"action": {"type": "view", "path": "system/xv-export"}, "depends": {"acl": ["gen-xv-export"]}}}

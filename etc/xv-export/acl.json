@@ -1,0 +1,1 @@
+{"gen-xv-export":{"description":"Download saved ExpressVPN accounts","read":{"ubus":{"file":["read"]},"file":{"/data/vpn/express_creds.json":["read"]}}}}

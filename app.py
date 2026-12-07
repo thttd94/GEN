@@ -8598,6 +8598,32 @@ def xv_creds_save(items):
             _xv_creds_write(lst[-200:])
     return n
 
+def xv_creds_import(rows):
+    if not isinstance(rows, list) or len(rows) > 200:
+        raise ValueError('Danh sach khong hop le (toi da 200 tai khoan)')
+    incoming = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Dong tai khoan khong hop le')
+        user, pwd, key = (row.get(k) for k in ('user', 'pass', 'key'))
+        if not all(isinstance(x, str) for x in (user, pwd, key)) or not user or not pwd:
+            raise ValueError('Thieu thong tin tai khoan')
+        if len(user) > 128 or len(pwd) > 128 or not re.fullmatch(r'[A-Za-z0-9_-]{0,64}', key) or user in incoming:
+            raise ValueError('Tai khoan trung hoac sai dinh dang')
+        incoming[user] = {'user': user, 'pass': pwd, 'key': key, 'ts': int(time.time())}
+    with _XV_CREDS_LOCK:
+        try:
+            saved = json.loads(Path(XV_CREDS_FILE).read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            saved = []
+        merged = {r['user']: r for r in saved}
+        merged.update(incoming)
+        if len(merged) > 200:
+            raise ValueError('Vuot qua 200 tai khoan; chua thay doi')
+        if incoming:
+            _xv_creds_write(list(merged.values()))
+    return len(incoming)
+
 def xv_creds_del(cid):
     with _XV_CREDS_LOCK:
         lst = _xv_creds_load()
@@ -11173,6 +11199,12 @@ class Handler(BaseHTTPRequestHandler):
                 action = str(payload.get('action', '')).strip()
                 name = str(payload.get('name', '')).strip()
                 ipaddr = str(payload.get('ip', '')).strip()
+                if action == 'xv-creds-import':
+                    try:
+                        count = xv_creds_import(payload.get('accounts'))
+                    except ValueError as exc:
+                        return self._send_json({'ok': False, 'error': str(exc)})
+                    return self._send_json({'ok': True, 'saved': count, 'creds': xv_creds_public()})
                 if action in ('isolate', 'isolate-status'):
                     mode = str(payload.get('mode', 'status')).strip()
                     if action == 'isolate-status' or not mode:

@@ -1,1 +1,1 @@
-Ver 2.146 (Theo doi luong hien DUNG duong ra cua Luong phu: proxy = ip:port, VPN = ten tunnel, PPPoE = so phien; sua health-check cua pool glider bi bo qua nen failover khong chay)
+Ver 2.147 (Xuat / nap danh sach tai khoan ExpressVPN tren /vpn)
