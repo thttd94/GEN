@@ -34,5 +34,23 @@ def install(source, target):
         tmp.unlink(missing_ok=True)
 
 
+def install_template(source, target):
+    if target.is_file() and target.stat().st_size:
+        return
+    data = source.read_bytes()
+    if not data.strip():
+        raise ValueError("Empty bundled ExpressVPN template")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     install(Path(__file__).with_name("express_hosts.txt"), Path(sys.argv[1]))
+    install_template(Path(__file__).with_name("express_template.ovpn"),
+                     Path(sys.argv[1]).with_name("express_template.ovpn"))

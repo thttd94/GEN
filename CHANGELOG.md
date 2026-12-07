@@ -1,3 +1,6 @@
+## Ver 2.149 - 2026-12-07
+- Khi cài đặt hoặc cập nhật, bổ sung template OpenVPN cho ExpressVPN nếu thiếu hoặc rỗng. Giữ nguyên template riêng đang có.
+
 ## Ver 2.148 - 2026-12-07
 - Tự bổ sung danh sách location ExpressVPN đi kèm khi cài hoặc cập nhật; giữ các host riêng đã có trên router.
 
