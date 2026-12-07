@@ -1,3 +1,6 @@
+## Ver 2.148 - 2026-12-07
+- Tự bổ sung danh sách location ExpressVPN đi kèm khi cài hoặc cập nhật; giữ các host riêng đã có trên router.
+
 ## Ver 2.147 - 2026-12-07
 - Xuất và nạp tài khoản ExpressVPN ở trang /vpn, không thay đổi tunnel hay gán máy. Xuất JSON qua phiên quản trị LuCI.
 

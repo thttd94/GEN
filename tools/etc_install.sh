@@ -62,6 +62,8 @@ _put() {
   fi
 }
 
+python3 "$(dirname "$0")/install_express_hosts.py" /data/vpn/express_hosts.txt || exit 1
+
 if [ -d /usr/share/luci/menu.d ] && [ -d "$SRC_ETC/xv-export" ]; then
   xv_before=$CHANGED
   _put "$SRC_ETC/xv-export/acl.json" /usr/share/rpcd/acl.d/gen-xv-export.json 644 || exit 1
