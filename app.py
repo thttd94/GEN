@@ -9198,7 +9198,10 @@ def _refresh_exitips_worker():
                 continue
             else:
                 merged[name] = _EXITIPS.get(name)
-        merged = {k: v for k, v in merged.items() if v}
+        merged = {k: dict(v) for k, v in merged.items() if v}
+        codes = country_codes_for_ips({row['ip'] for row in merged.values() if row.get('ip')})
+        for row in merged.values():
+            row['country_code'] = codes.get(row.get('ip'), row.get('country_code', ''))
         with _EXITIP_LOCK:
             _EXITIPS.clear()
             _EXITIPS.update(merged)

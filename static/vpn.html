@@ -256,7 +256,13 @@ let ACCOUNTS = [], BUSY = false, MACHINE_MAP = {}, WANIPS = {};
 
 function wanIpCell(a) {
   const w = WANIPS[a.name];
-  if (w && w.ip) return `<b class="wan-ok">${esc(w.ip)}</b>`;
+  if (w && w.ip) {
+    const cc = String(w.country_code || '').toUpperCase();
+    const flag = /^[A-Z]{2}$/.test(cc)
+      ? ` <img src="https://flagcdn.com/16x12/${cc.toLowerCase()}.png" width="16" height="12" style="vertical-align:middle" alt="${cc}" title="${cc}" onerror="this.replaceWith(document.createTextNode(this.alt))">`
+      : '';
+    return `<b class="wan-ok">${esc(w.ip)}</b>${flag}`;
+  }
   if (a.running) return `<span class="muted">đang dò…</span>`;
   return `<span class="muted">—</span>`;
 }
