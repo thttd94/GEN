@@ -1,1 +1,2 @@
+Ver 2.150 (Hien trang Active khi chua kich hoat)
 Ver 2.149 (Tu cai ExpressVPN OpenVPN template khi thieu)

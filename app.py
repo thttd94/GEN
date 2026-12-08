@@ -10720,10 +10720,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == '/api/license':
             return self._send_json(license_public_payload())
-        if not license_gate_ok():
-            return self._send_json({'error': 'License inactive or expired', 'license_required': True}, 403)
         if path == '/':
             return self._send_file(STATIC_DIR / 'index.html')
+        if not license_gate_ok():
+            return self._send_json({'error': 'License inactive or expired', 'license_required': True}, 403)
         if path == '/api/pm/split':
             return self._send_json(split_public_state())
         if path == '/api/pm/conn':
