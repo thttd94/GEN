@@ -1,3 +1,4 @@
+Ver 2.154 (An bang tu gan VPN tren /vpn)
 Ver 2.153 (Sort ten va WAN IP tunnel VPN)
 Ver 2.152 (Co quoc gia sau WAN IP tunnel VPN)
 Ver 2.151 (Cot VLAN trong bang phien PPPoE tren /vpn)
