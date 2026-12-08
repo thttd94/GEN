@@ -145,6 +145,8 @@
 </style>
 <script>/* [Ver 2.122] nhung trong /net: an tieu de trung voi tab */try{if(window.self!==window.top)document.documentElement.classList.add('embed')}catch(e){document.documentElement.classList.add('embed')}</script>
 <style>html.embed .hero h1{display:none}html.embed .wrap{padding-top:10px}</style>
+<script>if (new URLSearchParams(location.search).get('view') === 'sessions') document.documentElement.classList.add('sessions-only');</script>
+<style>.sessions-only .wrap > :not(#session-table){display:none}.sessions-only .wrap{padding:0;max-width:none}.sessions-only #session-table{margin:0}</style>
 </head>
 <body>
 <div class="wrap">
@@ -158,7 +160,7 @@
 <span class="pill" id="upd">đang tải…</span>
 </div>
 
-<div class="card">
+<div class="card" id="session-table">
   <h2><span class="h-ico">🛰</span>Danh sách phiên</h2>
   <div class="list-head">
     <button class="ok" id="reloadBtn" onclick="refresh(true)">🔄 Tải lại</button>
@@ -169,8 +171,8 @@
     <div class="eth-sum" id="eth-sum"></div>
   </div>
   <table>
-      <thead><tr><th>ID</th><th>Port</th><th>Interface</th><th>User PPPoE</th><th>WAN IP</th><th>Trạng thái</th><th>Thời gian</th><th>Proxy</th><th style="width:220px">Hành động</th></tr></thead>
-    <tbody id="tb"><tr><td colspan="9" class="muted">…</td></tr></tbody>
+      <thead><tr><th>ID</th><th>Port</th><th>VLAN</th><th>Interface</th><th>User PPPoE</th><th>WAN IP</th><th>Trạng thái</th><th>Thời gian</th><th>Proxy</th><th style="width:220px">Hành động</th></tr></thead>
+    <tbody id="tb"><tr><td colspan="10" class="muted">…</td></tr></tbody>
   </table>
 </div>
 
@@ -382,7 +384,7 @@ async function refreshInner() {
   if (window.__ppStale) document.getElementById('upd').textContent = '9000 không trả danh sách – đang hiện bản lưu';
   const tb = document.getElementById('tb');
   if (!list.length) {
-    tb.innerHTML = '<tr><td colspan="9" class="muted">Chưa có phiên nào — tạo bằng form bên dưới.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="10" class="muted">Chưa có phiên nào — tạo bằng form bên dưới.</td></tr>';
     document.getElementById('eth-sum').innerHTML = '';
     return;
   }
@@ -420,9 +422,10 @@ async function refreshInner() {
       const g = list.filter(x => portOf(x) === pk);
       const on = g.filter(isUp).length;
       head = `<tr class="eth-head" style="${ethVars[pk]}" data-eth-toggle="${esc(pk)}" tabindex="0" aria-expanded="${col ? 'false' : 'true'}" onclick="toggleEth(this.dataset.ethToggle)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleEth(this.dataset.ethToggle)}">`
-        + `<td colspan="9"><span class="car">${col ? '▸' : '▾'}</span><b>${esc(pk)}</b>`
+        + `<td colspan="10"><span class="car">${col ? '▸' : '▾'}</span><b>${esc(pk)}</b>`
         + `<span class="on">● ${on} online</span><span class="off">○ ${g.length - on} off</span><span class="muted">Σ ${g.length} phiên</span></td></tr>`;
     }
+    const vlan = s.vlan || String(s.device || '').match(/\.(\d+)$/)?.[1] || '\u2014';
     const iface = s.interface || s.iface || (id !== '' ? `if_${String(id).padStart(3,'0')}` : '—');
     const up = isUp(s);
     const st = up ? '<span class="st-up">● UP</span>' : '<span class="st-down">○ down</span>';
@@ -432,7 +435,7 @@ async function refreshInner() {
     const proxyHttp = wanProxy(s, ip, 'http');
     const port = String(s.device || '').split('.')[0] || '—';
     const tm = s.last_changed || s.ip_changed_at || '';
-    return head + `<tr class="eth-row" data-port="${esc(pk)}" style="${ethVars[pk]}"${col ? ' hidden' : ''}><td><b>${esc(id)}</b></td><td class="eth-port">${esc(port)}</td><td class="muted">${esc(iface)}</td>`
+    return head + `<tr class="eth-row" data-port="${esc(pk)}" style="${ethVars[pk]}"${col ? ' hidden' : ''}><td><b>${esc(id)}</b></td><td class="eth-port">${esc(port)}</td><td>${esc(vlan)}</td><td class="muted">${esc(iface)}</td>`
       + `<td>${esc(s.username || '')}</td>`
       + `<td>${ip ? `<b class="wan-ok">${esc(ip)}</b>` : '<span class="muted">—</span>'}</td>`
       + `<td>${st} <span data-rot="${esc(id)}">${rotCell(id)}</span></td>`

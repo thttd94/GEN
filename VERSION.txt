@@ -1,2 +1,3 @@
+Ver 2.151 (Cot VLAN trong bang phien PPPoE tren /vpn)
 Ver 2.150 (Hien trang Active khi chua kich hoat)
 Ver 2.149 (Tu cai ExpressVPN OpenVPN template khi thieu)
