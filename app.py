@@ -8521,6 +8521,53 @@ def vpn_machine_map():
         pass
     return out
 
+_XV_QUEUE_LOCK = threading.Lock()
+_XV_EXECUTOR = ThreadPoolExecutor(max_workers=1)
+_XV_JOBS = []
+
+def xv_create(name, host, user, pwd, proto, xkey, cred, payload):
+    r = vpn_run(['add-express', name, host.lower(), user, pwd, proto] + ([xkey] if xkey else []))
+    if r.get('ok') and str(payload.get('autostart', '')) in ('1', 'true', 'True'):
+        vpn_run(['autostart', name, 'on'])
+    if r.get('ok') and str(payload.get('up', '')) in ('1', 'true', 'True'):
+        r['up'] = vpn_run(['up', name])
+        threading.Timer(12, vpn_refresh_exitips_async).start()
+    if r.get('ok') and not cred:
+        xv_creds_save([(user, pwd, xkey)])  # luu lai de lan sau chon
+    return r
+
+def xv_enqueue(name, host, user, pwd, proto, xkey, cred, payload):
+    def run():
+        with _XV_QUEUE_LOCK:
+            job['state'] = 'running'
+        state = 'failed'
+        try:
+            result = xv_create(name, host, user, pwd, proto, xkey, cred, payload)
+            if result.get('ok'):
+                state = 'done' if result.get('up', {}).get('ok', True) else 'up_failed'
+        finally:
+            with _XV_QUEUE_LOCK:
+                job['state'] = state
+
+    with _XV_QUEUE_LOCK:
+        pending = {j['name'] for j in _XV_JOBS if j['state'] in ('queued', 'running')}
+        if len(pending) >= 128:
+            return {'ok': False, 'error': 'Hang doi day'}
+        accounts = Path('/data/vpn/accounts')
+        if not name:
+            name = next((f'xv-{i}' for i in range(1, 1000)
+                         if f'xv-{i}' not in pending and not (accounts / f'xv-{i}').exists()), '')
+        if not re.fullmatch(r'xv-[1-9][0-9]{0,2}', name):
+            return {'ok': False, 'error': 'ID khong hop le hoac da het ID'}
+        if name in pending or (accounts / name).exists():
+            return {'ok': False, 'error': name + ' da co hoac dang cho'}
+        while len(_XV_JOBS) >= 160:
+            _XV_JOBS.remove(next(j for j in _XV_JOBS if j['state'] not in ('queued', 'running')))
+        job = {'name': name, 'host': host, 'state': 'queued'}
+        _XV_JOBS.append(job)
+        _XV_EXECUTOR.submit(run)
+        return {'ok': True, 'name': name}
+
 def vpn_status_json():
     r = vpn_run(['json'])
     try:
@@ -10831,6 +10878,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(vpn_express_servers((_qs.get('loc') or [''])[0].strip().lower()))
         if path == '/api/vpn/xv-creds':
             return self._send_json({'ok': True, 'creds': xv_creds_public()})
+        if path == '/api/vpn/add-queue':
+            with _XV_QUEUE_LOCK:
+                rows = [dict(job) for job in _XV_JOBS]
+            return self._send_json({'jobs': rows})
         if path == '/api/vpn/exitips':
             return self._send_json({'ok': True, 'ips': dict(_EXITIPS), 'busy': _EXITIPS_BUSY['v']})
         if path == '/api/vpn/express-hosts':
@@ -11229,7 +11280,7 @@ class Handler(BaseHTTPRequestHandler):
                         r_iso['drop_pkts'] = None
                     return self._send_json(r_iso)
                 # [Ver 2.94] add-express-many/express-servers khong dung ten tai khoan do client gui
-                if action not in ('unassign', 'refresh-exitips', 'unassign-bulk', 'set-auth', 'xv-creds-save', 'xv-creds-del', 'auto-save', 'auto-run', 'add-express-many', 'express-servers', 'add-distinct', 'distinct-status') and (not re.match('^[A-Za-z0-9_.-]{1,64}$', name)):
+                if action not in ('queue-express', 'unassign', 'refresh-exitips', 'unassign-bulk', 'set-auth', 'xv-creds-save', 'xv-creds-del', 'auto-save', 'auto-run', 'add-express-many', 'express-servers', 'add-distinct', 'distinct-status') and (not re.match('^[A-Za-z0-9_.-]{1,64}$', name)):
                     return self._send_json({'ok': False, 'error': 'ten tai khoan khong hop le'})
                 if action == 'up':
                     return self._send_json(vpn_run(['up', name]))
@@ -11365,7 +11416,7 @@ class Handler(BaseHTTPRequestHandler):
                 if action == 'xv-creds-del':
                     n = xv_creds_del(str(payload.get('id', '')))
                     return self._send_json({'ok': n > 0, 'creds': xv_creds_public()})
-                if action == 'add-express':
+                if action in ('add-express', 'queue-express'):
                     host = str(payload.get('host', '')).strip()
                     user = str(payload.get('username', '')).strip()
                     pwd = str(payload.get('password', ''))
@@ -11381,14 +11432,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send_json({'ok': False, 'error': 'host khong hop le'})
                     proto = 'tcp' if str(payload.get('proto', '')).lower() == 'tcp' else 'udp'
                     xkey = re.sub(r'[^A-Za-z0-9_-]', '', str(payload.get('key', '')))[:64]
-                    r = vpn_run(['add-express', name, host.lower(), user, pwd, proto] + ([xkey] if xkey else []))
-                    if r.get('ok') and str(payload.get('autostart', '')) in ('1', 'true', 'True'):
-                        vpn_run(['autostart', name, 'on'])
-                    if r.get('ok') and str(payload.get('up', '')) in ('1', 'true', 'True'):
-                        r['up'] = vpn_run(['up', name])
-                        threading.Timer(12, vpn_refresh_exitips_async).start()
-                    if r.get('ok') and not cred:
-                        xv_creds_save([(user, pwd, xkey)])  # luu lai de lan sau chon
+                    if action == 'queue-express':
+                        return self._send_json(xv_enqueue(name, host, user, pwd, proto, xkey, cred, payload))
+                    r = xv_create(name, host, user, pwd, proto, xkey, cred, payload)
                     r['creds'] = xv_creds_public()
                     return self._send_json(r)
                 if action == 'ping-host':

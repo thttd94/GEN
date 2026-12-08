@@ -210,6 +210,7 @@
       </div>
       <div style="margin-top:10px;display:flex;gap:8px"><button class="ok" type="button" onclick="addExpress()">Thêm</button>
         <button type="button" onclick="xvPingSel()">Ping location</button></div>
+      <div id="xv-queue" style="white-space:pre-line;max-height:9em;overflow:auto"></div>
       <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
         <div><label for="xv-srv">Server cụ thể (mỗi server 1 IP ra)</label>
           <select id="xv-srv" style="min-width:210px"><option value="">- dùng hostname (dễ trùng IP) -</option></select></div>
@@ -589,11 +590,17 @@ async function xvPingVisible() {
   await Promise.all(opts.map(xvPing)); xvRenderLoc();
   document.getElementById('xv-info').textContent = 'Đã ping ' + opts.length + ' location. Location chết không thêm được.';
 }
-function xvNextId() {
-  // [Ver 2.94] lay tu ACCOUNTS: textContent hang dinh 'xv-1japan-...' nen regex \b truot => luon ra 1 (trung)
-  const used = new Set((ACCOUNTS || []).map(a => (String(a.name).match(/^xv-(\d+)$/) || [])[1]).filter(Boolean).map(Number));
-  let i = 1; while (used.has(i)) i++; return i;
+let xvSubmit = Promise.resolve();
+async function showAddQueue() {
+  try {
+    const {jobs} = await (await fetch('/api/vpn/add-queue', {cache:'no-store'})).json();
+    const labels = {queued:'Ch\u1edd', running:'\u0110ang t\u1ea1o', done:'Xong', failed:'L\u1ed7i t\u1ea1o', up_failed:'\u0110\u00e3 t\u1ea1o, b\u1eadt l\u1ed7i'};
+    document.getElementById('xv-queue').textContent = jobs.slice().reverse().map(j =>
+      j.name + ' - ' + j.host + ': ' + labels[j.state]).join('\n');
+  } catch (_) {}
 }
+showAddQueue();
+setInterval(() => { if (!document.hidden) showAddQueue(); }, 3000);
 async function addExpress() {
   const sv = document.getElementById('xv-acc').value;
   const a = sv.startsWith('t:') ? xvAccounts()[parseInt(sv.slice(2), 10)] : null;
@@ -603,16 +610,20 @@ async function addExpress() {
   if (!a && !cred_id) return log('nhập tài khoản dạng user|pass|key hoặc chọn tài khoản đã lưu');
   if (!host) return log('chọn location');
   if (XV_PING[host] === null && !confirm('Location này vừa ping không phản hồi. Vẫn thêm?')) return;
-  let id = parseInt(document.getElementById('xv-id').value, 10);
-  if (!(id >= 1 && id <= 999)) id = xvNextId();
-  if ((ACCOUNTS || []).some(x => x.name === 'xv-' + id)) return log('xv-' + id + ' đã có, để trống ô ID để tự chọn số kế tiếp');
+  const input = document.getElementById('xv-id');
+  if (!input.reportValidity()) return;
+  const name = input.value ? 'xv-' + input.value : '';
   const proto = (document.querySelector('input[name="xv-proto"]:checked') || {}).value || 'udp';
   const cred = cred_id ? { cred_id, username: 'saved' } : { username: a.user, password: a.pass, key: a.key };
-  await act('add-express', Object.assign({ name: 'xv-' + id, host, proto }, cred, {
-    up: document.getElementById('xv-up').checked ? '1' : '0' }));
-  document.getElementById('xv-id').value = '';
-  if (!cred_id) document.getElementById('xv-cred').value = '';
-  xvLoadSaved();
+  const request = {...cred, name, host, proto, up: document.getElementById('xv-up').checked ? '1' : '0'};
+  xvSubmit = xvSubmit.then(async () => {
+    const r = await api('queue-express', request);
+    if (!r.ok) return log(host + ': ' + (r.error || 'Loi gui lenh'));
+    if (name && input.value === name.slice(3)) input.value = '';
+    log(r.name + ' - ' + host + ': \u0111\u00e3 nh\u1eadn');
+    showAddQueue();
+  }).catch(e => log(host + ': ' + e.message));
+
 }
 document.getElementById('xv-cred').addEventListener('input', xvRenderAcc);
 document.getElementById('xv-q').addEventListener('input', xvRenderLoc);
