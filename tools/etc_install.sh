@@ -93,6 +93,11 @@ _add_cron() {
     echo "[OK] them cron: $line"
   fi
 }
+guard_dir=/opt/proxy-manager-v1/tools
+if [ -f "$guard_dir/gen_scope_guard.py" ]; then
+  _put "$guard_dir/gen_conn_vpn.sh" /data/vpn/gen_conn_vpn.sh 755 || exit 1
+  _add_cron 'gen_scope_guard.py' '* * * * * python3 /opt/proxy-manager-v1/tools/gen_scope_guard.py >/dev/null 2>&1'
+fi
 _add_cron 'genrouter_killswitch' '* * * * * /etc/genrouter_killswitch.sh >/dev/null 2>&1'
 if [ -f /opt/proxy-manager-v1/tools/dataplane_guard.py ]; then
   _add_cron 'dataplane_guard' '*/5 * * * * /usr/bin/python3 /opt/proxy-manager-v1/tools/dataplane_guard.py >/dev/null 2>&1'

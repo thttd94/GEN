@@ -33,6 +33,15 @@ do_apply() {
 	VPN=$(awk 'NF>=2{print $1}' "$MAPF" 2>/dev/null | grep -E '^[0-9.]+$' | sort -u)
 	BYI=$(ips_of "$CONN_BYPASS"); BLI=$(ips_of "$CONN_BLOCK")
 	BYD=$(doms_of "$CONN_BYPASS"); BLD=$(doms_of "$CONN_BLOCK")
+    # Seed blocked IPv4s from the resolver clients use, not just dnsmasq events.
+    if [ -n "$BLD" ]; then
+        BLI=$({
+            printf '%s\n' "$BLI"
+            for domain in $BLD; do
+                nslookup "$domain" 127.0.0.1 2>/dev/null | awk '/^Name:/{answer=1} answer && /^Address: / && $2 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ {print $2}'
+            done
+        } | sort -u)
+    fi
 	{
 	echo "table inet gen_conn {"
 	echo "  set vpn_clients { type ipv4_addr; $(el "$VPN") }"
@@ -73,6 +82,7 @@ do_apply() {
 	echo "[OK] gen_conn: vpn=$(printf '%s\n' "$VPN" | grep -c .) bypass=$(printf '%s\n%s\n' "$BYI" "$BYD" | grep -c .) block=$(printf '%s\n%s\n' "$BLI" "$BLD" | grep -c .) udp=$CONN_UDP webrtc=$CONN_WEBRTC"
 }
 
+case "${1:-apply}" in apply|off) python3 /opt/proxy-manager-v1/tools/gen_scope_guard.py || exit 1 ;; esac
 case "${1:-apply}" in
 	apply) do_apply ;;
 	off) do_off ;;
