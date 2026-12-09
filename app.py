@@ -1561,6 +1561,23 @@ def is_dns_loop_breaker(rule):
 
 SPLIT_DNS_TAG = 'gen_split_dns'
 
+def scoped_block_dns(data, cfg):
+    dns = data.setdefault('dns', {})
+    tag = 'gen_block_name'
+    rules = [r for r in dns.get('rules', []) if r.get('server') != tag]
+    servers = [v for v in dns.get('servers', []) if v.get('tag') != tag]
+    table = ((cfg.get('route') or get_route_tables()).get('block') or {})
+    fields = _conn_split_fields(table.get('items') or [])
+    fields.pop('ip_cidr', None)
+    if table.get('on') and fields:
+        mapping = _conn_machine_ips(data.get('route', {}).get('rules', []))
+        clients = _conn_filter_ips(list(mapping.values()), table.get('machines') or 'all', mapping)
+        if clients:
+            servers.append({'tag': tag, 'address': 'rcode://name_error'})
+            rules.insert(0, dict(fields, source_ip_cidr=clients, server=tag, action='route',
+                                 disable_cache=True))
+    dns.update(rules=rules, servers=servers)
+
 def ensure_split_dns_rules(data, split_cfg=None, conn_cfg=None):
     """[Ver 2.136] DNS phai di CUNG DUONG voi du lieu (do thuc te Gen12 2026-11-08).
 
@@ -1649,7 +1666,8 @@ def ensure_split_dns_rules(data, split_cfg=None, conn_cfg=None):
         servers = [x for x in servers if not (isinstance(x, dict) and str(x.get('tag')) == SPLIT_DNS_TAG and not split_up)]
         dns['rules'] = rules
         dns['servers'] = servers
-        return 0 if json.dumps([rules, servers], sort_keys=True) == before else 1
+        scoped_block_dns(data, conn_cfg)
+        return 0 if json.dumps([dns['rules'], dns['servers']], sort_keys=True) == before else 1
     except Exception as e:
         try:
             _ss_log('SPLIT-DNS loi: %s' % e)

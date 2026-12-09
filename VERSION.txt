@@ -1,3 +1,4 @@
+Ver 2.156 (Chan DNS theo ten mien va pham vi may)
 Ver 2.155 (Hang doi them ExpressVPN)
 Ver 2.154 (An bang tu gan VPN tren /vpn)
 Ver 2.153 (Sort ten va WAN IP tunnel VPN)
