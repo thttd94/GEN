@@ -23,10 +23,20 @@ is_ip()  { printf '%s' "$1" | grep -qE '^[0-9]{1,3}([.][0-9]{1,3}){3}$'; }
 
 ip_to_mac() { # <ip> -> mac (lowercase) hoac rong
 	m=$(awk -v I="$1" '$3==I{print $2; exit}' /tmp/dhcp.leases 2>/dev/null)
-	[ -n "$m" ] || m=$(awk -v I="$1" '$1==I && $4!="00:00:00:00:00:00"{print $4; exit}' /proc/net/arp 2>/dev/null)
-	[ -n "$m" ] || m=$(uci -q show dhcp 2>/dev/null | awk -F"[.=']+" -v I="$1" '
-		/=host$/ {sec=$2} $3=="ip" && $4==I {want=sec}
-		$3=="mac" {mac[$2]=$4} END{if(want!="") print mac[want]}' | awk '{print $1}')
+	# Split UCI option names, not dotted IPv4 values. Reservations must
+	# work at boot even before either DHCP or ARP has seen the client.
+	[ -n "$m" ] || m=$(uci -q show dhcp 2>/dev/null | awk -F= -v ip="$1" '
+		$2 == "host" { host[$1] = 1 }
+		$1 ~ /\.(ip|mac)$/ {
+			section = $1
+			sub(/\.[^.]+$/, "", section)
+			value = $2
+			gsub(/\047/, "", value)
+			if ($1 ~ /\.ip$/ && value == ip) wanted = section
+			if ($1 ~ /\.mac$/) { split(value, addresses, " "); mac[section] = addresses[1] }
+		}
+		END { if (wanted in host) print mac[wanted] }')
+	[ -n "$m" ] || m=$(awk -v I="$1" '$1==I && $6=="br-lan" && $4!="00:00:00:00:00:00"{print $4; exit}' /proc/net/arp 2>/dev/null)
 	printf '%s' "$m" | tr 'A-F' 'a-f'
 }
 
@@ -40,7 +50,12 @@ collect_macs() { # <file> [extra tokens...]
 			printf '%s\n' "$tok" | tr 'A-F' 'a-f'
 		elif is_ip "$tok"; then
 			m=$(ip_to_mac "$tok")
-			if is_mac "$m"; then echo "$m"; else logger -t client-isolate "khong tim thay MAC cho $tok, bo qua"; fi
+			if is_mac "$m"; then
+				echo "$m"
+			else
+				logger -t client-isolate "khong tim thay MAC cho $tok, bo qua"
+				[ "$f" != "$MASTERF" ] || echo "Unresolved master: $tok" >&2
+			fi
 		fi
 	done | grep -v "^$MAC\$" | sort -u
 }

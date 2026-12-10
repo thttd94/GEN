@@ -1,3 +1,4 @@
+Ver 2.158 (Nap du may master tu DHCP tinh va bao IP chua ap dung)
 Ver 2.157 (Chan dich theo may truoc khi chia WAN, proxy, VPN)
 Ver 2.156 (Chan DNS theo ten mien va pham vi may)
 Ver 2.155 (Hang doi them ExpressVPN)

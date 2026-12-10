@@ -4074,7 +4074,11 @@ async function saveConn() {
     const r = await fetchJSON('/api/pm/conn', { method: 'POST', body: JSON.stringify(body) });
     if (!r || r.ok === false) throw new Error((r && r.error) || 'lỗi không rõ');
     const bad = (r.results || []).filter(x => !x.ok);
-    connMsg(bad.length ? 'Lưu xong, có lỗi: ' + bad.map(x => x.cmd + ': ' + (x.out || '')).join(' | ') : 'Đã lưu' + (r.restarted ? ', gencore khởi động lại vài giây.' : '.'), bad.length ? 'err' : 'ok');
+    const isolation = (r.results || []).find(x => x.cmd === 'client-isolate');
+    const missing = Array.from((isolation?.out || '').matchAll(/Unresolved master: ([\d.]+)/g), m => m[1]);
+    const messages = bad.map(x => x.cmd + ': ' + (x.out || ''));
+    if (missing.length) messages.push('Chưa áp dụng quyền master cho ' + missing.join(', ') + ': không tìm thấy MAC. Kiểm tra IP trên LAN hoặc đặt DHCP tĩnh.');
+    connMsg(messages.length ? 'Đã lưu, nhưng: ' + messages.join(' | ') : 'Đã lưu' + (r.restarted ? ', gencore khởi động lại vài giây.' : '.'), messages.length ? 'err' : 'ok');
     setStatus('Đã lưu cấu hình kết nối');
     rtTempClear();      // [Ver 2.139] da luu => muc gan tam thanh muc that
     loadNoteColors();   // [Ver 2.138] áp màu mới cho Note tổng ngay
