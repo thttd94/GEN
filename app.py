@@ -9236,6 +9236,34 @@ def _probe_exit_ip_dev(dev, tbl, timeout=8):
             subprocess.run(['ip', 'rule', 'del', 'from', lip, 'table', str(tbl), 'priority', '5'], capture_output=True)
     return ip_out or None
 
+_LIVE_PING_LOCK = threading.Lock()
+_LIVE_PING = {}
+_LIVE_PING_AT = 0.0
+
+def _live_ping_one(account):
+    if not re.fullmatch(r'(?:tun|wg)[0-9]+', str(account.get('dev', ''))):
+        return None
+    try:
+        probe = subprocess.run(['ping', '-I', account['dev'], '-c', '1', '-W', '2', '1.1.1.1'],
+                               capture_output=True, text=True, timeout=4)
+        match = re.search(r'time=([0-9.]+) ms', probe.stdout)
+        if match:
+            return round(float(match.group(1)), 1)
+    except (KeyError, OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+def vpn_live_ping():
+    from concurrent.futures import ThreadPoolExecutor
+    global _LIVE_PING, _LIVE_PING_AT
+    with _LIVE_PING_LOCK:
+        if time.monotonic() - _LIVE_PING_AT >= 10 or not _LIVE_PING_AT:
+            accounts = [a for a in _vpn_accounts_state() if a.get('running') and re.fullmatch(r'(?:tun|wg)[0-9]+', a['dev'])]
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                _LIVE_PING = dict(zip((a['name'] for a in accounts), pool.map(_live_ping_one, accounts)))
+            _LIVE_PING_AT = time.monotonic()
+        return _LIVE_PING
+
 def _refresh_exitips_worker():
     try:
         accs = [a for a in vpn_status_json() if a.get('running')]
@@ -10885,6 +10913,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({'ok': False, 'error': 'server goc 9000: ' + str(ex)[:200], 'data': []})
         if path == '/api/vpn/status':
             return self._send_json({'ok': True, 'accounts': vpn_status_json(), 'machine_map': vpn_machine_map(), 'deps': vpn_deps_status()})
+        if path == '/api/vpn/live-ping':
+            return self._send_json({'ms': vpn_live_ping()})
         if path == '/api/vpn/auto':
             return self._send_json(vpn_auto_public())
         if path == '/api/vpn/distinct':

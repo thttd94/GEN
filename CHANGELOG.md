@@ -1,3 +1,6 @@
+## Ver 2.159 - 2026-12-12
+- /vpn: neutral provider labels and sampled tunnel health in the existing status cell; no routing, assignment or account changes.
+
 ## Ver 2.149 - 2026-12-07
 - Khi cài đặt hoặc cập nhật, bổ sung template OpenVPN cho ExpressVPN nếu thiếu hoặc rỗng. Giữ nguyên template riêng đang có.
 

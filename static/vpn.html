@@ -54,6 +54,8 @@
   #accTbl .hst { color:var(--dim); font-size:11px; margin-left:6px; max-width:230px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   #accTbl .typ { font-size:10.5px; color:var(--dim); border:1px solid var(--line); border-radius:6px; padding:0 5px; margin-left:4px; }
   #accTbl .st-up, #accTbl .st-down { padding:1px 7px; font-size:11px; }
+  #accTbl .st-up[data-quality="bad"] { color:#ff8d95; background:#53232b; border-color:#a45660; }
+  #accTbl .st-up[data-quality="warn"] { color:#ffdc87; background:#49381a; border-color:#96733c; }
   #accTbl .chip { padding:1px 8px; font-size:11.5px; }
   #accWrap { max-height:62vh; overflow:auto; }
   #accWrap thead th { position:sticky; top:0; background:#24102d; z-index:1; }
@@ -184,7 +186,7 @@
 
   <div class="row">
     <div class="card"><!-- [Ver 2.94] xv -->
-      <h2><span class="h-ico h-ico-green">&#10003;</span>Thêm ExpressVPN</h2>
+      <h2><span class="h-ico h-ico-green">&#10003;</span>Thêm VPN</h2>
       <label for="xv-cred">Tài khoản <span class="muted">(user|pass|key, mỗi dòng 1 tài khoản)</span></label>
       <textarea id="xv-cred" rows="2" autocomplete="off" spellcheck="false" placeholder="user|pass|key" style="width:100%"></textarea>
       <div style="display:flex;gap:6px;margin-top:6px"><button type="button" onclick="xvSaveCreds()">Lưu tài khoản</button>
@@ -239,7 +241,7 @@
       <div style="border-top:1px dashed var(--line); margin-top:12px; padding-top:4px;"></div>
       <label>📂 Nạp file từ máy PC (.ovpn / .conf — chọn được nhiều file cùng lúc)</label>
       <input type="file" id="ov-files" accept=".ovpn,.conf,.txt,text/plain" multiple style="width:100%; background:#0b1220; padding:6px; cursor:pointer;">
-      <label>User / Pass (nếu có — vd NordVPN, ExpressVPN)</label>
+      <label>User / Pass (nếu có — vd NordVPN)</label>
       <div class="row"><div><input id="ov-user" placeholder="username" style="width:100%"></div>
       <div><input id="ov-pass" type="password" placeholder="password" style="width:100%"></div></div>
       <div style="margin-top:10px"><button class="ok" onclick="addOpenvpn()">Thêm tài khoản</button></div>
@@ -285,6 +287,53 @@ for (const button of document.querySelectorAll('.vpn-sort')) {
     sortVpnRows();
   };
 }
+// Read-only quality indicator: observe repeated per-tunnel ICMP samples, never change routing.
+const vpnHistory = new Map();
+let qualityPending = false, qualityStarted = 0;
+const qualityInterval = 12000;
+function recordVpnSamples(accounts, ms, now) {
+  const active = new Set();
+  for (const a of accounts) {
+    if (!a.running) continue;
+    const key = JSON.stringify([a.name, a.dev]); active.add(key);
+    if (!Object.prototype.hasOwnProperty.call(ms, a.name)) continue;
+    const v = ms[a.name];
+    if (v !== null && (!Number.isFinite(v) || v < 0)) continue;
+    const h = (vpnHistory.get(key) || []).filter(s => now - s.t < 180000);
+    if (h.length && now - h[h.length-1].t < 5000) continue;
+    h.push({t: now, v}); vpnHistory.set(key, h.slice(-10));
+  }
+  for (const k of vpnHistory.keys()) if (!active.has(k)) vpnHistory.delete(k);
+}
+function vpnQuality(a, now) {
+  const h = (vpnHistory.get(JSON.stringify([a.name,a.dev])) || []).filter(s=>now-s.t<180000);
+  if (h.length < 5 || now-h[h.length-1].t > 35000) return ['Chưa đủ mẫu','Đang thu mẫu khi trang mở; cần ít nhất 5 mẫu mới.',''];
+  const rr = h.map(s=>s.v).filter(v=>v!==null).sort((x,y)=>x-y);
+  const k = rr.length, n = h.length, lost = n-k;
+  if (k < 2) return ['Chưa xác định',`Chỉ ${k}/${n} phản hồi ICMP. Có thể đích không trả lời; chưa kết luận VPN hỏng.`,'warn'];
+  const median = (rr[(k-1)>>1]+rr[k>>1])/2, spread = rr[Math.ceil(.9*k)-1]-rr[Math.floor(.1*(k-1))];
+  const detail = `ICMP tới 1.1.1.1: ${k}/${n} phản hồi; trung vị ${Math.round(median)} ms; dao động ${Math.round(spread)} ms (P90−P10). Không phải phép đo tốc độ video.`;
+  if (lost/n >= .25 || median >= 450 || spread >= 150) return ['Kém',detail,'bad'];
+  if (lost || median >= 300 || spread >= 65) return ['Dao động',detail,'warn'];
+  return ['Ổn',detail,'good'];
+}
+function vpnStatusCell(a) {
+  if (!a.running) return '<span class="st-down">○ down</span>';
+  const [label, detail, style] = vpnQuality(a, Date.now());
+  return `<span class="st-up" data-quality="${style}" title="${esc(detail)}">● UP · ${label}</span>`;
+}
+async function sampleVpnQuality() {
+  if (document.hidden || qualityPending || Date.now()-qualityStarted < qualityInterval || !ACCOUNTS.some(a=>a.running)) return;
+  qualityStarted=Date.now(); qualityPending=true;
+  try {
+    const r=await fetch('/api/vpn/live-ping',{cache:'no-store'});
+    if (!r.ok) return;
+    const data=await r.json();
+    if (data.ms && typeof data.ms==='object' && !Array.isArray(data.ms)) recordVpnSamples(ACCOUNTS,data.ms,Date.now());
+  } catch (_) { /* Management API failure is not evidence of tunnel loss. */ }
+  finally { qualityPending=false; }
+}
+
 function wanIpCell(a) {
   const w = WANIPS[a.name];
   if (w && w.ip) {
@@ -330,11 +379,11 @@ async function importXvAccounts(input) {
     if (file.size > 512 * 1024) throw new Error('File vượt quá 512 KB');
     const backup = JSON.parse(await file.text());
     if (backup.format !== 'expressvpn-accounts-v1' || !Array.isArray(backup.accounts))
-      throw new Error('Không phải file xuất tài khoản ExpressVPN');
+      throw new Error('Không phải file xuất tài khoản VPN');
     if (!confirm('Nạp ' + backup.accounts.length + ' tài khoản? Trùng tên sẽ cập nhật, các tài khoản khác giữ nguyên.')) return;
     const r = await api('xv-creds-import', {accounts: backup.accounts});
     if (!r.ok) throw new Error(r.error || 'Không nạp được');
-    XV_SAVED = r.creds; xvRenderAcc(); log('Đã nạp ' + r.saved + ' tài khoản ExpressVPN.');
+    XV_SAVED = r.creds; xvRenderAcc(); log('Đã nạp ' + r.saved + ' tài khoản VPN.');
   } catch (e) { log('Lỗi nạp tài khoản: ' + e.message); }
 }
 async function api(action, extra={}) {
@@ -343,9 +392,13 @@ async function api(action, extra={}) {
   return await r.json();
 }
 
+// Display only: keep server values and action identifiers intact.
+function vpnDisplayText(value) {
+  return String(value ?? '').replace(/express\s*vpn/gi, 'VPN');
+}
 function log(msg) {
   const el = document.getElementById('log');
-  el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent;
+  el.textContent = `[${new Date().toLocaleTimeString()}] ${vpnDisplayText(msg)}\n` + el.textContent;
 }
 
 let _depsShown = '';
@@ -495,10 +548,10 @@ async function xvDistinctPoll(manual) {
   try { r = await (await fetch('/api/vpn/distinct?job=' + encodeURIComponent(XV_JOB))).json(); } catch (e) { return; }
   if (!r.ok) return;
   const j = r.job;
-  document.getElementById('xv-dmsg').textContent = j.msg || '';
+  document.getElementById('xv-dmsg').textContent = vpnDisplayText(j.msg);
   const rows = (j.rows || []);
   document.getElementById('xv-dtbl').textContent = rows.length
-    ? rows.map(x => (x.ok ? 'OK  ' : 'BO  ') + (x.name || '-').padEnd(7) + ' ' + (x.server || '-').padEnd(16) + ' -> ' + (x.exit || 'không có') + (x.error ? '  (' + x.error + ')' : '')).join('\n')
+    ? rows.map(x => vpnDisplayText((x.ok ? 'OK  ' : 'BO  ') + (x.name || '-').padEnd(7) + ' ' + (x.server || '-').padEnd(16) + ' -> ' + (x.exit || 'không có') + (x.error ? '  (' + x.error + ')' : ''))).join('\n')
     : '';
   if (j.done) {
     if (XV_JT) { clearInterval(XV_JT); XV_JT = null; }
@@ -520,7 +573,7 @@ async function xvLoadServers() {
   sel.innerHTML = XV_SRV.length
     ? XV_SRV.map(ip => `<option value="${esc(ip)}">${esc(ip)}${((g.used || []).includes(ip)) ? ' — đang dùng' : ''}</option>`).join('')
     : '<option value="">- không phân giải được server -</option>';
-  msg.textContent = XV_SRV.length ? (XV_SRV.length + ' server cho ' + (g.loc || loc) + '. Chọn 1 server để ghim cố định IP ra.') : 'không có server nào.';
+  msg.textContent = XV_SRV.length ? (XV_SRV.length + ' server cho ' + vpnDisplayText(g.loc || loc) + '. Chọn 1 server để ghim cố định IP ra.') : 'không có server nào.';
 }
 async function xvAddMany() {
   const sv = document.getElementById('xv-acc').value;
@@ -554,7 +607,7 @@ async function xvSaveCreds() {
   const text = document.getElementById('xv-cred').value;
   if (!xvAccounts().length) return log('nhập user|pass|key trước');
   const r = await api('xv-creds-save', { text });
-  if (r.ok) { XV_SAVED = r.creds || []; document.getElementById('xv-cred').value = ''; log('đã lưu ' + r.saved + ' tài khoản ExpressVPN trên router'); }
+  if (r.ok) { XV_SAVED = r.creds || []; document.getElementById('xv-cred').value = ''; log('đã lưu ' + r.saved + ' tài khoản VPN trên router'); }
   else log('lưu lỗi: ' + (r.error || ''));
   xvRenderAcc();
 }
@@ -571,7 +624,7 @@ function xvRenderLoc() {
   const list = XV_HOSTS.filter(h => !q || (h.country + ' ' + h.city + ' ' + h.host).toLowerCase().includes(q));
   sel.innerHTML = list.map(h => {
     const pg = XV_PING[h.host]; const t = pg === undefined ? '' : pg === null ? '  [chết]' : '  [' + pg + ' ms]';
-    return `<option value="${esc(h.host)}">${esc(xvLabel(h) + '  ·  ' + h.host.replace('-ca-version-2.expressnetw.com', '') + t)}</option>`;
+    return `<option value="${esc(h.host)}">${esc(vpnDisplayText(xvLabel(h) + '  ·  ' + h.host.replace('-ca-version-2.expressnetw.com', '') + t))}</option>`;
   }).join('');
   if (cur) sel.value = cur;
   document.getElementById('xv-count').textContent = '(' + list.length + '/' + XV_HOSTS.length + ')';
@@ -596,7 +649,7 @@ async function showAddQueue() {
     const {jobs} = await (await fetch('/api/vpn/add-queue', {cache:'no-store'})).json();
     const labels = {queued:'Ch\u1edd', running:'\u0110ang t\u1ea1o', done:'Xong', failed:'L\u1ed7i t\u1ea1o', up_failed:'\u0110\u00e3 t\u1ea1o, b\u1eadt l\u1ed7i'};
     document.getElementById('xv-queue').textContent = jobs.slice().reverse().map(j =>
-      j.name + ' - ' + j.host + ': ' + labels[j.state]).join('\n');
+      j.name + ' - ' + vpnDisplayText(j.host) + ': ' + labels[j.state]).join('\n');
   } catch (_) {}
 }
 showAddQueue();
@@ -720,13 +773,14 @@ async function refresh() {
   } catch(e) { document.getElementById('upd').textContent = 'mất kết nối'; return; }
   document.getElementById('upd').textContent = `cập nhật ${new Date().toLocaleTimeString()}`;
   loadWanIps();
+  sampleVpnQuality();
 
   const tb = document.getElementById('tb');
   if (!ACCOUNTS.length) {
     tb.innerHTML = '<tr><td colspan="5" class="muted">Chưa có tài khoản nào — thêm bằng form bên dưới.</td></tr>';
   } else {
     tb.innerHTML = ACCOUNTS.map(a => {
-      const st = a.running ? '<span class="st-up">● UP</span>' : '<span class="st-down">○ down</span>';
+      const st = vpnStatusCell(a);
       const cl = a.clients || [];
       let chips;
       if (!cl.length) chips = '<span class="muted">—</span>';
@@ -748,8 +802,9 @@ async function refresh() {
       const main = a.running
         ? `<button class="bad" onclick="act('down',{name:'${esc(a.name)}'})" aria-label="Tắt ${esc(a.name)}">▼ DOWN</button><button onclick="act('test-exitip',{name:'${esc(a.name)}'})" title="Dò lại exit-IP">🌐 IP</button>`
         : `<button class="ok" onclick="act('up',{name:'${esc(a.name)}'})" aria-label="Bật ${esc(a.name)}">▲ UP</button>`;
+      const hostLabel = /^\s*express\s*vpn\s*$/i.test(a.host) ? '' : vpnDisplayText(a.host);
       return `<tr>
-        <td class="nm" title="${esc(a.host || '')}"><b>${esc(a.name)}</b><span class="typ">${esc(a.type)}</span>${a.host ? `<span class="hst">${esc(String(a.host).replace(/\.expressnetw\.com$/, ''))}</span>` : ''}</td>
+        <td class="nm" title="${esc(hostLabel)}"><b>${esc(a.name)}</b><span class="typ">${esc(a.type)}</span>${hostLabel ? `<span class="hst">${esc(hostLabel.replace(/\.expressnetw\.com$/, ''))}</span>` : ''}</td>
         <td class="wanip" data-n="${esc(a.name)}" title="${esc(a.dev)}">${wanIpCell(a)}</td><td>${st}</td><td>${chips}</td>
         <td style="white-space:nowrap">${main}<button class="bad" onclick="if(confirm('Xóa ${esc(a.name)}?'))act('del',{name:'${esc(a.name)}'})" aria-label="Xóa ${esc(a.name)}">✕</button></td>
       </tr>`;
@@ -908,7 +963,7 @@ async function unassignAll(name) {
     if (!hideT) hideT = setTimeout(function () { hideT = null; if (!busy()) p.classList.remove('show'); }, HIDE_MS);
   }
   function add(msg) {
-    var s = String(msg == null ? '' : msg);
+    var s = vpnDisplayText(msg);
     var cls = /lỗi|loi|error|fail|✖/i.test(s) ? 'er' : (/xong|ok|✔|thành công|đã /i.test(s) ? 'ok' : '');
     var d = document.createElement('div');
     d.innerHTML = '<span class="t">' + new Date().toLocaleTimeString() + '</span><span class="' + cls + '">' + esc(s) + '</span>';
