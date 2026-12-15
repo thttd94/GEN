@@ -1,3 +1,13 @@
+## Ver 2.160 - 2026-12-15
+- **Proxy xoay IP: bật cache DNS và session cố định theo từng máy** (anh Thái: "em kiểm tra gen10 sao dạo này dùng proxy lumi rất kém" → "fix triệt để nha tránh gặp lại lỗi nữa").
+  - **Số đo trên Gen10 (Ver 2.158), trước khi sửa**: `proxy_1` (upstream IP riêng) 107–128ms ổn định; 12 tag Lumi 756–5504ms (5 tag timeout 504); 37 tag arxlabs 1607–6237ms. WAN gốc 0% loss 20ms, conntrack 888–2223/1048576, load 0.4–0.8 ⇒ **không phải** sự cố conntrack zombie tháng 8.
+  - **Nguyên nhân 1 — tài khoản Lumi là rotating**: 8 lần kết nối liên tiếp ra 8 IP khác nhau, nên mỗi kết nối TCP là một IP residential mới ⇒ SOCKS5 CONNECT luôn 690–781ms và TLS phải bắt tay lại. Nay mỗi outbound `proxy_*` động (upstream là tên miền + có username) nhận session cố định `<user>_session-proxyruntime<tag số>`. Đo 50 session song song: 48/50 OK, **47/48 giữ nguyên IP** qua vòng thứ hai, 48 IP khác nhau ⇒ vẫn tách IP từng máy như trước, không dồn chung một trần băng thông. Upstream IP thuần (`14.242.70.40`) giữ nguyên username, không gắn session.
+  - **Nguyên nhân 2 — DNS của từng máy đi DoH qua chính proxy đó mà bật không có cache**: mỗi lượt phân giải tốn connect 836–907ms + TLS 1289–1774ms = **1.7–2.5s**. Hệ quả: **341 dòng `dns: exchange failed … context deadline exceeded` trong 4 giờ** (mỗi dòng 10–17s), tập trung tiktokv.us / mon-boot / libra16 / ug-attribution. Nay bật `dns.cache_capacity = 8192` (`gencore check -c` rc=0, đã kiểm chứng trên router).
+  - **Định dạng session đã đo để chọn đúng**: `_session-p1` và `_session-cun01` **giữ** IP; `_session-g10-1` (có gạch nối) **đổi IP mỗi lần** ⇒ chỉ dùng chữ và số.
+  - **Đã kiểm tra không phá tài khoản**: username có session vẫn được cả Lumi và arxlabs chấp nhận (auth `0100`, CONNECT OK, tải trang OK).
+  - **Chống tái phát**: thêm `dns_cache_capacity` và `proxy_session_sticky` vào `CONFIG_GUARD_KEYS` nên khi vendor port 9000 regenerate config làm mất hai thứ này, watchdog tự phát hiện và tự chữa; `migrate_proxy_dns_file`, `rebuild_gencore_rules`, apply và nhánh self-heal đều gọi hàm mới ⇒ áp cho mọi đường ghi config.
+  - Không đổi bảng gán máy, không đổi đường ra của máy nào, không đụng VPN/PPPoE.
+
 ## Ver 2.159 - 2026-12-12
 - /vpn: neutral provider labels and sampled tunnel health in the existing status cell; no routing, assignment or account changes.
 

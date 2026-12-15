@@ -67,6 +67,19 @@ BASE_SUBNET_OCTET = 4
 # khong the resolve hostname cua resolver truoc khi co resolver.
 PROXY_DNS_ADDRESS = 'https://8.8.8.8/dns-query'
 PROXY_DNS_LEGACY_ADDRESSES = ('tcp://8.8.8.8', 'tcp://1.1.1.1', '8.8.8.8:53', '1.1.1.1:53')
+# [Ver 2.160] DNS cache cua engine phai BAT. Do thuc te Gen10 2026-12-15: dns block
+# khong co cache_capacity nen MOI query lap lai dung chi phi mot lan di qua proxy
+# (DoH qua Lumi: connect 836-907ms + TLS 1289-1774ms => 1.7-2.5s/query). Do la
+# nguon cua 341 dong 'dns: exchange failed ... context deadline exceeded' trong 4
+# gio (moi dong 10-17s) va cam giac 'dung proxy Lumi rat kem'.
+# 'gencore check -c' rc=0 voi cache_capacity (da kiem chung tren router).
+DNS_CACHE_CAPACITY = 8192
+# [Ver 2.160] Sticky session cho nha cung cap proxy dang xoay IP moi ket noi.
+# Chi ap dung cho outbound co 'username' va KHONG phai IP thuan (proxy tinh
+# khong can session). Session dan theo TAG nen moi may giu mot IP rieng, khong
+# dung chung tran bang thong cua mot IP.
+PROXY_STICKY_PREFIX = '_session-'
+PROXY_STICKY_TAG = 'proxyruntime'
 REPO_REMOTE_URL = 'https://github.com/thttd94/GEN.git'
 REPO_BRANCH = 'main'
 DEFAULT_ADMIN_UPDATE_CODE = 'ADMIN2026GEN'
@@ -1770,6 +1783,105 @@ def ensure_dns_local_detour(data):
     return changed
 
 
+def ensure_dns_cache(data, capacity=None):
+    """[Ver 2.160] Bat cache cua DNS module trong gencore.
+
+    TAI SAO BAT BUOC (do thuc te Gen10 2026-12-15):
+      Moi dns server proxy_N tro toi DoH qua chinh proxy do (detour=proxy_N).
+      Neu khong co cache thi MOI query cua MOI may deu phai: mo ket noi toi
+      as.lumiproxy.io (47-61ms) + greeting/auth SOCKS5 (26-35ms) + dial ra
+      8.8.8.8 (690-781ms) + TLS handshake (1289-1774ms) => 1.7-2.5s cho MOT
+      lan phan giai ten. Voi 50 may va hang chuc ten mien moi phien, hang doi
+      vuot deadline cua sing-box => 'dns: exchange failed ... context deadline
+      exceeded' 341 dong/4 gio (moi dong 10-17s) => app tren may 'cham nhu chet'.
+      Bat cache thi moi ten mien chi tra chi phi do MOT lan.
+    'gencore check -c' rc=0 voi cache_capacity (da kiem chung tren Gen10).
+    Tra ve 1 neu co doi.
+    """
+    dns = (data or {}).get('dns')
+    if not isinstance(dns, dict):
+        return 0
+    want = int(capacity or DNS_CACHE_CAPACITY)
+    if want <= 0:
+        return 0
+    cur = dns.get('cache_capacity')
+    try:
+        cur_i = int(cur)
+    except Exception:
+        cur_i = 0
+    if cur_i == want:
+        return 0
+    dns['cache_capacity'] = want
+    return 1
+
+
+def _proxy_is_dynamic(item):
+    """Outbound proxy_* co phai proxy xoay IP (can sticky session) khong.
+
+    Tieu chi: co username VA server la TEN MIEN (proxy tinh thuong tro bang IP,
+    va IP thuan thi khong co gi de 'giu' — moi ket noi van la cung mot IP).
+    """
+    if not isinstance(item, dict):
+        return False
+    if not str(item.get('tag', '')).strip().startswith('proxy_'):
+        return False
+    if str(item.get('type', '')).strip().lower() not in ('socks', 'http'):
+        return False
+    if not str(item.get('username', '') or '').strip():
+        return False
+    host = str(item.get('server', '') or '').strip()
+    if not host or ':' in host:
+        return False
+    if re.match(r'^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$', host):
+        return False
+    return True
+
+
+def proxy_sticky_username(user, tag):
+    """Username kem session dan theo TAG.
+
+    DA DO TREN LUMI (Gen10 2026-12-15) de chon dung dinh dang:
+      'lumi-X_area-US_session-p1'      -> giu 1 IP qua nhieu lan    (DUNG)
+      'lumi-X_area-US_session-g10-1'   -> doi IP moi lan            (SAI: co gach noi)
+      'lumi-X_area-US_session-cun01'   -> giu IP                    (DUNG)
+    Nen session id chi gom chu va so, khong dau gach noi. Da kiem 50 session
+    song song: 48/50 OK, 47/48 giu nguyen IP qua vong thu 2, 48 IP khac nhau
+    => van tach IP tung may, khong dung chung mot tran bang thong.
+    """
+    u = str(user or '').strip()
+    if not u:
+        return u
+    for sep in ('_session-', '-session-'):
+        if sep in u:
+            u = u.split(sep, 1)[0]
+    num = ''.join(ch for ch in str(tag or '') if ch.isdigit()) or '0'
+    return u + PROXY_STICKY_PREFIX + PROXY_STICKY_TAG + num
+
+
+def ensure_proxy_sticky_sessions(data):
+    """[Ver 2.160] Gan session co dinh cho tung outbound proxy xoay IP.
+
+    TAI SAO (do thuc te Gen10 2026-12-15): tai khoan Lumi la rotating — 8 lan
+    ket noi lien tiep ra 8 IP khac nhau. Moi ket noi moi = proxy phai dial lai
+    tu pool, nen SOCKS5 CONNECT luon ton 690-781ms va TLS phai bat tay lai
+    (1.3-1.8s). Ngoai ra moi lan doi IP la doi luon CDN edge.
+    Khi da co session co dinh: 47/48 giu nguyen IP qua vong thu 2, 12 session
+    song song khac nhau van ra 12 IP rieng.
+    Tra ve so outbound da doi.
+    """
+    changed = 0
+    for item in ((data or {}).get('outbounds') or []):
+        if not _proxy_is_dynamic(item):
+            continue
+        cur = str(item.get('username', '') or '').strip()
+        want = proxy_sticky_username(cur, item.get('tag'))
+        if not want or want == cur:
+            continue
+        item['username'] = want
+        changed += 1
+    return changed
+
+
 def is_catch_all_dns_rule(rule):
     """Rule DNS bat-het kieu {"outbound":"any","server":"google"}.
 
@@ -2737,6 +2849,8 @@ def migrate_proxy_dns_file(path: Path):
     except Exception:
         return 0
     changed = migrate_proxy_dns_servers(data)
+    changed += ensure_dns_cache(data)
+    changed += ensure_proxy_sticky_sessions(data)
     changed += strip_catch_all_dns_rules(data)
     changed += ensure_dns_loop_breaker(data)
     changed += ensure_dns_local_detour(data)
@@ -5759,6 +5873,10 @@ def rebuild_gencore_rules(data, tag_to_ip_map):
     # Ver 2.39: server DNS local phai co detour='direct', neu khong
     # hijack-dns bat lai goi cua chinh sing-box => loopback => mat DNS.
     ensure_dns_local_detour(data)
+    # [Ver 2.160] Cache DNS + session co dinh cho proxy xoay IP. Dat SAU khi da
+    # gan outbounds vi ham sticky doc username/server tu outbound.
+    ensure_dns_cache(data)
+    ensure_proxy_sticky_sessions(data)
     # Ver 2.91: phan luong (neu bat) phai rebuild cung, IP ap dung theo may dang co proxy.
     ensure_split_rules(data)
     ensure_conn_rules(data)
@@ -6491,7 +6609,8 @@ def config_doc_stats(doc):
     stats = {'proxy_outbounds': 0, 'source_ip_cidr': 0, 'route_rules': 0, 'dns_servers': 0,
              'dns_proxy_doh': 0, 'dns_proxy_legacy': 0,
              'dns_loop_breaker': 0, 'proxy_dns_hosts': 0, 'proxy_username_uniq': 0,
-             'dns_local_detour': 0, 'dns_loop_breaker_ok': 0}
+             'dns_local_detour': 0, 'dns_loop_breaker_ok': 0,
+             'dns_cache_capacity': 0, 'proxy_session_sticky': 0}
     try:
         outbounds = (doc or {}).get('outbounds') or []
         route_rules = ((doc or {}).get('route') or {}).get('rules') or []
@@ -6574,9 +6693,32 @@ def config_doc_stats(doc):
             and str(s.get('detour', '')).strip() == DNS_LOCAL_DETOUR)
     except Exception:
         pass
+    # [Ver 2.160] Canh CACHE DNS va SESSION CO DINH cua proxy xoay IP.
+    # Vi sao: vendor /etc/genrouter/server (port 9000) regenerate gencore.json
+    # bang template rieng nen lam mat ca hai. Khi mat cache, moi query lai ton
+    # 1.7-2.5s (DoH qua Lumi) => hang doi vuot deadline => 'dns: exchange failed'
+    # hang tram dong/gio => may cam thay 'dung proxy rat kem'.
+    # Khi mat session, moi ket noi lai la mot IP moi => SOCKS CONNECT 690-781ms
+    # va TLS phai bat tay lai.
+    # Dung phep so sanh tuong doi got[k] < want[k] nen mode khong co outbound
+    # proxy xoay IP (vpn/pppoe/khong proxy) tu dong want=0, khong bao dong gia.
+    try:
+        stats['dns_cache_capacity'] = 1 if int((((doc or {}).get('dns') or {}).get('cache_capacity')) or 0) > 0 else 0
+    except Exception:
+        stats['dns_cache_capacity'] = 0
+    try:
+        _dyn = [x for x in outbounds if _proxy_is_dynamic(x)]
+        _ok = 0
+        for _x in _dyn:
+            _u = str((_x or {}).get('username') or '').strip()
+            if PROXY_STICKY_PREFIX in _u:
+                _ok += 1
+        stats['proxy_session_sticky'] = _ok
+    except Exception:
+        stats['proxy_session_sticky'] = 0
     return stats
 
-CONFIG_GUARD_KEYS = ('proxy_outbounds', 'source_ip_cidr', 'route_rules', 'dns_proxy_doh', 'dns_loop_breaker', 'proxy_username_uniq', 'dns_local_detour', 'dns_loop_breaker_ok')
+CONFIG_GUARD_KEYS = ('proxy_outbounds', 'source_ip_cidr', 'route_rules', 'dns_proxy_doh', 'dns_loop_breaker', 'proxy_username_uniq', 'dns_local_detour', 'dns_loop_breaker_ok', 'dns_cache_capacity', 'proxy_session_sticky')
 
 def config_guard_restore(expected_doc, results=None, reason='post-vendor'):
     """So config tren disk voi ban dung trong RAM, sut thi ghi lai ngay + log vet.
@@ -6748,6 +6890,9 @@ def _run_apply_inner(session: str, rows_override=None):
             save_gencore_json(preset_source, runtime_data)
         results.append({'cmd': 'cap nhat phan luong', 'ok': True, 'applied': split_applied_count(runtime_data)})
     dns_migrated = migrate_proxy_dns_servers(runtime_data)
+    # [Ver 2.160] Bat cache DNS + session co dinh cho proxy xoay IP.
+    dns_migrated += ensure_dns_cache(runtime_data)
+    dns_migrated += ensure_proxy_sticky_sessions(runtime_data)
     # Ver 2.41: apply cung phai bao dam detour cua DNS local, neu khong
     # config vua ghi se lai roi vao vong lap hijack-dns (mat DNS toan bo).
     dns_migrated += ensure_dns_local_detour(runtime_data)
@@ -9650,6 +9795,8 @@ def config_self_heal(reason='watchdog'):
     doc = expected
     try:
         heal_dns_changed = migrate_proxy_dns_servers(doc)
+        heal_dns_changed += ensure_dns_cache(doc)
+        heal_dns_changed += ensure_proxy_sticky_sessions(doc)
         heal_dns_changed += ensure_dns_local_detour(doc)
         if heal_dns_changed:
             save_gencore_json(preset, doc)
