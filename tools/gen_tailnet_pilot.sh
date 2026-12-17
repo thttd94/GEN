@@ -30,7 +30,7 @@ fi
 # Never grant this fleet's key on another operator's network.
 tailscale status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d["Self"]["DNSName"].lower().rstrip(".").split(".",1)[-1] != "tail76391b.ts.net")' || { echo 'Different tailnet: no support access installed.' >&2; exit 1; }
 actual=$(tailscale status --json | python3 -c 'import sys,json; print(json.load(sys.stdin)["Self"]["DNSName"].split(".")[0].lower())')
-expected=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+expected=$(python3 -c 'import sys; print(sys.argv[1].lower())' "$name")
 [ "$actual" = "$expected" ] || { printf 'Dung cai: ten da cap %s khac ten yeu cau %s; kiem tra trung ten.\n' "$actual" "$name" >&2; exit 1; }
 printf 'IP Tailscale cua Gen: '
 tailscale ip -4
