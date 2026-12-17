@@ -1,3 +1,4 @@
+Ver 2.161 (SSH update tu cau hinh GUI Tailscale va khoa chan doan)
 Ver 2.160 (Bat cache DNS va session co dinh cho proxy xoay IP)
 Ver 2.159 (Nhan chat luong tunnel ngay trong trang thai VPN)
 Ver 2.158 (Nap du may master tu DHCP tinh va bao IP chua ap dung)

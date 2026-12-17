@@ -27,9 +27,9 @@ err(){ echo "[ERR] $*" >&2; }
 
 fetch(){ # $1=url $2=outfile ; returns non-zero on failure
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --insecure -T 30 -o "$2" "$1" && return 0
+    curl -fsSL --max-time 30 -o "$2" "$1" && return 0
   fi
-  wget --no-check-certificate -q -T 30 -O "$2" "$1"
+  wget -q -T 30 -O "$2" "$1"
 }
 
 pick_workdir(){
@@ -144,7 +144,7 @@ if [ "$MODE" = "check" ]; then
   # [Ver 2.48] PHAI co ca tools/vpn_mgr.sh va static/vpn.html: Ver 2.48 sua dung 2 file
   # nay (bug "openvpn khong chay duoc") ma danh sach cu KHONG so chung => --check bao
   # "da la ban moi nhat" trong khi engine VPN van la ban cu. Dung cai bay im lang.
-  for f in app.py static/index.html static/vpn.html tools/etc_install.sh tools/dataplane_guard.py tools/vpn_mgr.sh; do
+  for f in app.py static/index.html static/vpn.html tools/etc_install.sh tools/dataplane_guard.py tools/vpn_mgr.sh tools/gen_tailnet_pilot.sh; do
     a="$(md5f "$APP_DIR/$f")"; b="$(md5f "$PKG/$f")"
     if [ "$a" != "$b" ]; then echo "[DIFF] $f  local=${a:-none} remote=${b:-none}"; diff_cnt=$((diff_cnt+1)); fi
   done
@@ -311,6 +311,8 @@ if ! netstat -lnt 2>/dev/null | grep -q ':886'; then
   err "port 886 (SSH) khong lang nghe?!"
 fi
 if [ "$ok" = "1" ]; then
+  log "Cau hinh Tailscale; neu chua enroll, mo link trong SSH de duyet Gen nay."
+  sh "$APP_DIR/tools/gen_tailnet_pilot.sh" || { err 'GUI da cap nhat; cau hinh Tailscale chua hoan tat.'; exit 4; }
   echo "[OK] update xong: $(cat "$APP_DIR/VERSION.txt")"
   echo "[OK] GUI 9001: HTTP OK | backup moi nhat: $(ls -1t ${BK_BASE:-/root/genrouter_backups}/gen_app_pre_*.tgz 2>/dev/null | head -n1)"
   exit 0
