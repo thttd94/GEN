@@ -1848,14 +1848,8 @@ def proxy_sticky_username(user, tag):
     song song: 48/50 OK, 47/48 giu nguyen IP qua vong thu 2, 48 IP khac nhau
     => van tach IP tung may, khong dung chung mot tran bang thong.
     """
-    u = str(user or '').strip()
-    if not u:
-        return u
-    for sep in ('_session-', '-session-'):
-        if sep in u:
-            u = u.split(sep, 1)[0]
-    num = ''.join(ch for ch in str(tag or '') if ch.isdigit()) or '0'
-    return u + PROXY_STICKY_PREFIX + PROXY_STICKY_TAG + num
+    # Credentials are opaque, provider-defined values; never rewrite them.
+    return user
 
 
 def ensure_proxy_sticky_sessions(data):
@@ -2745,8 +2739,8 @@ def load_vpn_map():
 def format_proxy(outbound):
     server = str(outbound.get('server', '')).strip()
     port = outbound.get('server_port')
-    user = str(outbound.get('username', '')).strip()
-    password = str(outbound.get('password', '')).strip()
+    user = str(outbound.get('username', ''))
+    password = str(outbound.get('password', ''))
     if not server or not port:
         return ''
     return f'{server}:{port}:{user}:{password}'
@@ -2850,7 +2844,6 @@ def migrate_proxy_dns_file(path: Path):
         return 0
     changed = migrate_proxy_dns_servers(data)
     changed += ensure_dns_cache(data)
-    changed += ensure_proxy_sticky_sessions(data)
     changed += strip_catch_all_dns_rules(data)
     changed += ensure_dns_loop_breaker(data)
     changed += ensure_dns_local_detour(data)
@@ -2959,11 +2952,11 @@ def set_outbound_proxy(outbounds, outbound_idx, tag, proxy, proxy_type='socks5')
 def parse_proxy(proxy):
     parts = proxy.split(':')
     if len(parts) < 4:
-        raise ValueError(f'Proxy không hợp lệ: {proxy}')
+        raise ValueError('Proxy không hợp lệ: cần host:port:user:password')
     server = parts[0].strip()
     port = int(parts[1].strip())
-    user = parts[2].strip()
-    password = ':'.join(parts[3:]).strip()
+    user = parts[2]
+    password = ':'.join(parts[3:])
     return (server, port, user, password)
 
 def clear_session_proxies(data):
@@ -5876,7 +5869,6 @@ def rebuild_gencore_rules(data, tag_to_ip_map):
     # [Ver 2.160] Cache DNS + session co dinh cho proxy xoay IP. Dat SAU khi da
     # gan outbounds vi ham sticky doc username/server tu outbound.
     ensure_dns_cache(data)
-    ensure_proxy_sticky_sessions(data)
     # Ver 2.91: phan luong (neu bat) phai rebuild cung, IP ap dung theo may dang co proxy.
     ensure_split_rules(data)
     ensure_conn_rules(data)
@@ -6718,7 +6710,7 @@ def config_doc_stats(doc):
         stats['proxy_session_sticky'] = 0
     return stats
 
-CONFIG_GUARD_KEYS = ('proxy_outbounds', 'source_ip_cidr', 'route_rules', 'dns_proxy_doh', 'dns_loop_breaker', 'proxy_username_uniq', 'dns_local_detour', 'dns_loop_breaker_ok', 'dns_cache_capacity', 'proxy_session_sticky')
+CONFIG_GUARD_KEYS = ('proxy_outbounds', 'source_ip_cidr', 'route_rules', 'dns_proxy_doh', 'dns_loop_breaker', 'dns_local_detour', 'dns_loop_breaker_ok', 'dns_cache_capacity')
 
 def config_guard_restore(expected_doc, results=None, reason='post-vendor'):
     """So config tren disk voi ban dung trong RAM, sut thi ghi lai ngay + log vet.
@@ -6892,7 +6884,6 @@ def _run_apply_inner(session: str, rows_override=None):
     dns_migrated = migrate_proxy_dns_servers(runtime_data)
     # [Ver 2.160] Bat cache DNS + session co dinh cho proxy xoay IP.
     dns_migrated += ensure_dns_cache(runtime_data)
-    dns_migrated += ensure_proxy_sticky_sessions(runtime_data)
     # Ver 2.41: apply cung phai bao dam detour cua DNS local, neu khong
     # config vua ghi se lai roi vao vong lap hijack-dns (mat DNS toan bo).
     dns_migrated += ensure_dns_local_detour(runtime_data)
@@ -9796,7 +9787,6 @@ def config_self_heal(reason='watchdog'):
     try:
         heal_dns_changed = migrate_proxy_dns_servers(doc)
         heal_dns_changed += ensure_dns_cache(doc)
-        heal_dns_changed += ensure_proxy_sticky_sessions(doc)
         heal_dns_changed += ensure_dns_local_detour(doc)
         if heal_dns_changed:
             save_gencore_json(preset, doc)
