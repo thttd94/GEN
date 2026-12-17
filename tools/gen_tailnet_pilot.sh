@@ -32,6 +32,8 @@ tailscale status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); s
 actual=$(tailscale status --json | python3 -c 'import sys,json; print(json.load(sys.stdin)["Self"]["DNSName"].split(".")[0].lower())')
 expected=$(python3 -c 'import sys; print(sys.argv[1].lower())' "$name")
 [ "$actual" = "$expected" ] || { printf 'Dung cai: ten da cap %s khac ten yeu cau %s; kiem tra trung ten.\n' "$actual" "$name" >&2; exit 1; }
+# Native SSH is authorized by the operator's tailnet SSH policy, not the shared diagnostic key.
+tailscale set --ssh || { echo 'Khong bat duoc Tailscale SSH; kiem tra phien ban va policy.' >&2; exit 1; }
 printf 'IP Tailscale cua Gen: '
 tailscale ip -4
 # Refuse to overwrite any existing Serve mapping. Existing Gen-01 keeps its setup.
