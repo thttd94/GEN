@@ -86,12 +86,30 @@ next_idx() {
   done
   echo $((m+1))
 }
+proc_pids() { # proc_pids <ten> : PID openvpn cua tai khoan nay (khong phu thuoc /tmp pid file)
+  for c in /proc/[0-9]*/cmdline; do
+    [ -r "$c" ] || continue
+    grep -q "accounts/$1/config.ovpn" "$c" 2>/dev/null || continue
+    p=${c#/proc/}; echo "${p%/cmdline}"
+  done
+}
 running() { # running <ten>
   p="/tmp/vpn_$1.pid"
-  [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && return 0
+  if [ -f "$p" ]; then
+    pid=$(cat "$p" 2>/dev/null)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then return 0; fi
+  fi
+  # [Ver 2.166] /tmp mat pid file sau reboot/crash nhung openvpn + tun van song => coi la DANG CHAY
+  # va khoi phuc pid file; neu khong, GUI bao down va UP ALL mo trung -> TUNSETIFF busy.
+  dev=$(meta_get "$1" dev)
+  pids=$(proc_pids "$1")
+  if [ -n "$pids" ] && [ -n "$dev" ] && [ -e "/sys/class/net/$dev" ]; then
+    pid=$(echo "$pids" | head -n1)
+    echo "$pid" > "$p.tmp" 2>/dev/null && mv "$p.tmp" "$p" 2>/dev/null
+    return 0
+  fi
   # wireguard khong co daemon: kiem tra link con ton tai
   [ "$(meta_get "$1" type)" = "wireguard" ] || return 1
-  dev=$(meta_get "$1" dev)
   [ -n "$dev" ] && ip link show "$dev" >/dev/null 2>&1
 }
 
@@ -344,6 +362,10 @@ do_up() {
   exists "$name" || err "khong co tai khoan '$name'"
   running "$name" && err "'$name' dang chay roi"
   type=$(meta_get "$name" type); dev=$(meta_get "$name" dev)
+  # [Ver 2.166] tun cu sot lai (khong con tien trinh nao giu) => go truoc khi openvpn tao tun
+  if [ "$type" != wireguard ] && [ -n "$dev" ] && [ -e "/sys/class/net/$dev" ]; then
+    ip link del "$dev" 2>/dev/null
+  fi
   tbl=$(meta_get "$name" table)
   log="$LOGS/$name.log"
   if [ "$type" = wireguard ]; then
@@ -533,12 +555,16 @@ case "$1" in
   up)          do_up "$@" ;;
   down)        do_down "$@" ;;
   startall)
+    n_fail=0; n_ok=0
     for d in "$ACCT"/*/meta; do
       [ -f "$d" ] || continue
       n=$(dirname "$d" | xargs basename)
       [ "$(meta_get "$n" auto)" = "1" ] || continue
-      running "$n" || { echo "== start $n"; ( do_up x "$n" ) || echo "[ERR] start $n loi"; }  # [Ver 2.120] 1 tunnel loi khong dung ca vong
-    done ;;
+      if running "$n"; then n_ok=$((n_ok+1)); continue; fi
+      echo "== start $n"; ( do_up x "$n" ) && n_ok=$((n_ok+1)) || { echo "[ERR] start $n loi"; n_fail=$((n_fail+1)); }  # [Ver 2.120] 1 tunnel loi khong dung ca vong
+    done
+    [ "$n_fail" -eq 0 ] || err "startall: $n_fail tunnel loi"
+    echo "[OK] startall: $n_ok tunnel dang chay" ;;
   stopall)
     for d in "$ACCT"/*/meta; do
       [ -f "$d" ] || continue
