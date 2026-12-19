@@ -9443,6 +9443,98 @@ _LIVE_PING_LOCK = threading.Lock()
 _LIVE_PING = {}
 _LIVE_PING_AT = 0.0
 
+# [Ver 2.167] Chat luong tunnel do NEN phia server, luu lich su ngan han => mo trang la thay ngay.
+# Truoc day trinh duyet tu thu mau (can 5 mau x 12s) va chi nho trong RAM trinh duyet => mo trang phai doi ~1 phut.
+VPN_QUALITY_LOCK = threading.Lock()
+VPN_QUALITY = {}          # name -> [(ts, ms|None), ...]
+VPN_QUALITY_FILE = Path('/data/vpn/vpn_quality.json')
+VPN_QUALITY_WINDOW = 180.0
+VPN_QUALITY_INTERVAL = 10.0
+VPN_QUALITY_MIN = 3
+
+def _vpn_quality_compute(samples, now):
+    h = [(t, v) for t, v in samples if now - t < VPN_QUALITY_WINDOW]
+    if len(h) < VPN_QUALITY_MIN or now - h[-1][0] > 35:
+        return {'label': 'Chưa đủ mẫu', 'style': '', 'detail': 'Đang thu mẫu tự động mỗi 10 giây; cần ít nhất 3 mẫu.'}
+    rr = sorted(v for _, v in h if v is not None)
+    k, n = len(rr), len(h)
+    lost = n - k
+    if k < 2:
+        return {'label': 'Chưa xác định', 'style': 'warn', 'detail': 'Chỉ %d/%d phản hồi ICMP tới 1.1.1.1. Đích có thể không trả lời; chưa kết luận VPN hỏng.' % (k, n)}
+    median = (rr[(k - 1) // 2] + rr[k // 2]) / 2.0
+    p90 = rr[min(k - 1, int(0.9 * k + 0.999999) - 1)]
+    p10 = rr[max(0, int(0.1 * (k - 1)))]
+    spread = p90 - p10
+    detail = 'ICMP tới 1.1.1.1: %d/%d phản hồi; trung vị %d ms; dao động %d ms (P90−P10). Không phải phép đo tốc độ video.' % (k, n, round(median), round(spread))
+    if lost / float(n) >= 0.25 or median >= 450 or spread >= 150:
+        return {'label': 'Kém', 'style': 'bad', 'detail': detail}
+    if lost or median >= 300 or spread >= 65:
+        return {'label': 'Dao động', 'style': 'warn', 'detail': detail}
+    return {'label': 'Ổn', 'style': 'good', 'detail': detail}
+
+def _vpn_quality_get(name):
+    now = time.time()
+    with VPN_QUALITY_LOCK:
+        s = list(VPN_QUALITY.get(name) or [])
+    return _vpn_quality_compute(s, now)
+
+def _vpn_quality_save():
+    try:
+        with VPN_QUALITY_LOCK:
+            snap = {k: v[-30:] for k, v in VPN_QUALITY.items()}
+        VPN_QUALITY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = str(VPN_QUALITY_FILE) + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(snap, f)
+        os.replace(tmp, str(VPN_QUALITY_FILE))
+    except Exception:
+        pass
+
+def _vpn_quality_load():
+    try:
+        d = json.loads(VPN_QUALITY_FILE.read_text(encoding='utf-8'))
+        if isinstance(d, dict):
+            with VPN_QUALITY_LOCK:
+                for k, v in d.items():
+                    if isinstance(v, list):
+                        VPN_QUALITY[k] = [(float(t), (None if x is None else float(x))) for t, x in (p for p in v if isinstance(p, list) and len(p) == 2)]
+    except Exception:
+        pass
+
+def vpn_quality_tick():
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        accounts = [a for a in _vpn_accounts_state() if a.get('running') and re.fullmatch(r'(?:tun|wg)[0-9]+', str(a.get('dev') or ''))]
+    except Exception:
+        accounts = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        vals = list(pool.map(_live_ping_one, accounts))
+    now = time.time()
+    names = set()
+    with VPN_QUALITY_LOCK:
+        for a, v in zip(accounts, vals):
+            names.add(a['name'])
+            h = [(t, x) for t, x in (VPN_QUALITY.get(a['name']) or []) if now - t < VPN_QUALITY_WINDOW]
+            h.append((now, v))
+            VPN_QUALITY[a['name']] = h[-30:]
+        for k in list(VPN_QUALITY.keys()):
+            if k not in names:
+                VPN_QUALITY.pop(k, None)
+    _vpn_quality_save()
+
+def vpn_quality_loop():
+    _vpn_quality_load()
+    time.sleep(2)
+    while True:
+        try:
+            vpn_quality_tick()
+        except Exception as e:
+            try:
+                _ss_log('VPN-QUALITY loi: %s' % e)
+            except Exception:
+                pass
+        time.sleep(VPN_QUALITY_INTERVAL)
+
 def _live_ping_one(account):
     if not re.fullmatch(r'(?:tun|wg)[0-9]+', str(account.get('dev', ''))):
         return None
@@ -11116,7 +11208,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as ex:
                 return self._send_json({'ok': False, 'error': 'server goc 9000: ' + str(ex)[:200], 'data': []})
         if path == '/api/vpn/status':
-            return self._send_json({'ok': True, 'accounts': vpn_status_json(), 'machine_map': vpn_machine_map(), 'deps': vpn_deps_status()})
+            _accs = vpn_status_json()
+            for _a in _accs:
+                _a['quality'] = _vpn_quality_get(_a.get('name'))
+            return self._send_json({'ok': True, 'accounts': _accs, 'machine_map': vpn_machine_map(), 'deps': vpn_deps_status()})
         if path == '/api/vpn/live-ping':
             return self._send_json({'ms': vpn_live_ping()})
         if path == '/api/vpn/auto':
@@ -11835,6 +11930,7 @@ if __name__ == '__main__':
     threading.Thread(target=exitip_watch_loop, daemon=True, name='exitip-watch').start()
     threading.Thread(target=vpn_auto_loop, daemon=True, name='vpn-auto').start()
     threading.Thread(target=vpn_boot_restore, daemon=True, name='vpn-restore').start()
+    threading.Thread(target=vpn_quality_loop, daemon=True, name='vpn-quality').start()
     threading.Thread(target=vpn_map_sweep_loop, daemon=True, name='vpn-sweep').start()
     threading.Thread(target=pppoe_glider_stale_loop, daemon=True, name='glider-stale').start()
     threading.Thread(target=dnsmasq_tmp_cleanup_loop, daemon=True, name='dnsmasq-tmp-clean').start()  # [Ver 2.125]

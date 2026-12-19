@@ -318,8 +318,13 @@ function vpnQuality(a, now) {
 }
 function vpnStatusCell(a) {
   if (!a.running) return '<span class="st-down">○ down</span>';
-  const [label, detail, style] = vpnQuality(a, Date.now());
-  return `<span class="st-up" data-quality="${style}" title="${esc(detail)}">● UP · ${label}</span>`;
+  let label, detail, style;
+  if (a.quality && typeof a.quality === 'object') {
+    label = a.quality.label || 'Chưa đủ mẫu'; detail = a.quality.detail || ''; style = a.quality.style || '';
+  } else {
+    [label, detail, style] = vpnQuality(a, Date.now());
+  }
+  return `<span class="st-up" data-quality="${esc(style)}" title="${esc(detail)}">● UP · ${esc(label)}</span>`;
 }
 async function sampleVpnQuality() {
   if (document.hidden || qualityPending || Date.now()-qualityStarted < qualityInterval || !ACCOUNTS.some(a=>a.running)) return;
