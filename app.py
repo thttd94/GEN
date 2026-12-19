@@ -4559,6 +4559,72 @@ def conn_apply_system(cfg=None):
         out.append({'cmd': 'gen_conn_vpn', 'ok': False, 'out': str(e)})
     return out
 
+def _conn_reload_gencore_and_wait(reason='conn', timeout=25):
+    """[Ver 2.165] Restart gencore va CHO nap xong config moi truoc khi tra 'Da luu'.
+
+    Vi sao: ban cu chi spawn thread roi tra ket qua ngay; doi 'May ap dung' cua
+    bang Chan (vd bo may 93) nhung gencore van chay rule cu -> may 93 van bi chan
+    toi khi watchdog/reboot. Do thuc te Gen12 2026-12-19.
+    """
+    try:
+        mtime = os.stat(RUNTIME_FILE).st_mtime
+    except OSError:
+        mtime = 0
+    gencore_restart_detached(reason)
+    deadline = time.time() + max(1, int(timeout))
+    while time.time() < deadline:
+        pid = _gencore_pid_first()
+        if pid:
+            start = _proc_start_epoch(pid)
+            if start is not None and start + 1 >= mtime:
+                _gencore_loaded_save(pid, start, _file_md5(RUNTIME_FILE))
+                return {'cmd': 'gencore reload', 'ok': True, 'pid': pid}
+        time.sleep(0.5)
+    return {'cmd': 'gencore reload', 'ok': False, 'error': 'gencore chua nap config moi sau %ss' % timeout}
+
+def _conn_scope_guard_sync(cfg=None):
+    """[Ver 2.165] Dong bo nft gen_scope_guard ngay trong Apply va kiem tra ket qua.
+
+    Truoc day guard chi chay trong gen_conn_vpn.sh hoac cron moi phut; neu loi thi
+    Apply van bao 'Da luu' -> tap clients cu (vd may 93) con nam trong nft.
+    """
+    script = BASE_DIR / 'tools' / 'gen_scope_guard.py'
+    if not script.exists():
+        return {'cmd': 'gen_scope_guard', 'ok': True, 'skipped': True, 'out': 'khong co script'}
+    try:
+        p = subprocess.run(['python3', str(script)], capture_output=True, text=True, timeout=40)
+    except Exception as e:
+        return {'cmd': 'gen_scope_guard', 'ok': False, 'error': str(e)}
+    out = ((p.stdout or '') + (p.stderr or '')).strip()
+    res = {'cmd': 'gen_scope_guard', 'ok': p.returncode == 0, 'rc': p.returncode, 'out': out[-400:]}
+    if p.returncode != 0:
+        return res
+    try:
+        table = ((cfg or {}).get('route') or get_route_tables()).get('block') or {}
+        if not table.get('on'):
+            return res
+        all_hosts, numbers = parse_machine_spec(table.get('machines') or CONN_MACHINES_ALL)
+        want = []
+        for ip, n in vpn_machine_map().items():
+            n = str(n).strip()
+            if all_hosts or (n.isdigit() and int(n) in numbers):
+                want.append(str(ip))
+        want = sorted(set(want))
+        if not want:
+            return res
+        nft_out = subprocess.run(['nft', 'list', 'table', 'inet', 'gen_scope_guard'],
+                                 capture_output=True, text=True, timeout=8).stdout or ''
+        miss = [ip for ip in want if ip not in nft_out]
+        if miss:
+            res['ok'] = False
+            res['error'] = 'nft gen_scope_guard thieu IP may: ' + ', '.join(miss[:10])
+        else:
+            res['clients_checked'] = len(want)
+    except Exception as e:
+        res['ok'] = False
+        res['error'] = 'kiem tra guard: ' + str(e)
+    return res
+
 # ===================== [Ver 2.138] MAU CHU NOTE TONG =====================
 # __meta__.note_colors = [{'words': ['ban','bi khoa'], 'color': '#ef4444', 'bold': True}, ...]
 # Nguoi dung tu them/sua/xoa trong Cau hinh ket noi > Note tong. GUI 9001 doc bang nay
@@ -4827,8 +4893,9 @@ def conn_update(payload):
     finally:
         _apply_lock_release()
     if changed_runtime:
-        threading.Thread(target=gencore_restart_detached, args=('conn',), daemon=True).start()
+        results.append(_conn_reload_gencore_and_wait('conn'))
     results += conn_apply_system(new)
+    results.append(_conn_scope_guard_sync(new))
     try:
         _ss_log('CONN: direct=%d allow=%d master=%d udp=%s webrtc=%s bypass=%d block=%d restart=%s' % (
             len(new['direct']), len(new['iso_allow']), len(new['iso_master']) + 1, new['udp_block'], new['webrtc'],
