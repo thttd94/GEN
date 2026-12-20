@@ -11114,6 +11114,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(license_public_payload())
         if path == '/':
             return self._send_file(STATIC_DIR / 'index.html')
+        if path in ('/net', '/vpn', '/pppoe'):
+            # [Ver 2.168] Cac trang phu mo rieng (vd /vpn sau khi reset) cung phai thay man hinh Active + ID may
+            # khi license chua kich hoat, thay vi JSON {"error": "License inactive or expired"}.
+            if not license_gate_ok():
+                return self._send_file(STATIC_DIR / 'index.html')
+            return self._send_file(STATIC_DIR / {'/net': 'net.html', '/vpn': 'vpn.html', '/pppoe': 'pppoe.html'}[path])
         if not license_gate_ok():
             return self._send_json({'error': 'License inactive or expired', 'license_required': True}, 403)
         if path == '/api/pm/split':
@@ -11187,12 +11193,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(get_repo_version_info())
         if path == '/api/pm/health':
             return self._send_json(wd_health_json())
-        if path == '/net':
-            return self._send_file(STATIC_DIR / 'net.html')  # [Ver 2.122]
-        if path == '/vpn':
-            return self._send_file(STATIC_DIR / 'vpn.html')
-        if path == '/pppoe':
-            return self._send_file(STATIC_DIR / 'pppoe.html')
         if path == '/api/pppoe/list':
             return self._send_json(pppoe_list_cached())  # [Ver 2.123b]
         if path == '/api/pppoe/ports':
