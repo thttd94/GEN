@@ -4532,6 +4532,26 @@ def _conn_write_iso_files(cfg):
     _ss_atomic_write(Path(ISO_MASTER_FILE), note + '\n'.join(masters) + '\n')
     _ss_atomic_write(Path(ISO_ALLOW_FILE), '# [Ver 2.94] ngoai le co lap LAN (GUI 9001)\n' + '\n'.join(cfg.get('iso_allow') or []) + '\n')
 
+def _conn_block_vpn_clients(cfg=None):
+    """[Ver 2.169] IP may VPN thuoc o 'May ap dung' cua bang Chan.
+    Lop nft gen_conn (gen_conn_vpn.sh) truoc day chan MOI may trong map.txt => go may 1-93
+    khoi bang Chan ma may VPN 1-93 van bi chan. Tra ve (machines_raw, [ip...]);
+    machines_raw='all' => ap cho moi may VPN."""
+    try:
+        cfg = cfg or get_conn_config()
+        tables = (cfg.get('route') if isinstance(cfg.get('route'), dict) else None) or get_route_tables()
+        tb = tables.get('block') or {}
+        raw = str(tb.get('machines') or CONN_MACHINES_ALL).strip() or CONN_MACHINES_ALL
+        if not tb.get('on'):
+            return raw, []
+        if raw.lower() == CONN_MACHINES_ALL:
+            return 'all', sorted(vpn_machine_map().keys())
+        _all, numbers = parse_machine_spec(raw)
+        want = set(str(n) for n in numbers)
+        return raw, sorted(ip for ip, n in vpn_machine_map().items() if str(n).strip() in want)
+    except Exception:
+        return CONN_MACHINES_ALL, []
+
 def conn_apply_system(cfg=None):
     """Phan ngoai gencore: file isolate + script VPN (dnsmasq nftset, mangle, STUN, UDP). Tra ve list ket qua."""
     cfg = cfg or get_conn_config()
@@ -4549,10 +4569,12 @@ def conn_apply_system(cfg=None):
             shutil.copy(str(src), CONN_VPN_SCRIPT)
             os.chmod(CONN_VPN_SCRIPT, 493)
             lst = lambda k: ' '.join(cfg.get(k) or [])
+            _braw, _bips = _conn_block_vpn_clients(cfg)
             env = dict(os.environ, CONN_BYPASS=lst('bypass'), CONN_BLOCK=lst('block'), CONN_DIRECT=lst('direct'),
-                       CONN_UDP='1' if cfg.get('udp_block') else '0', CONN_WEBRTC=cfg.get('webrtc') or 'block')
+                       CONN_UDP='1' if cfg.get('udp_block') else '0', CONN_WEBRTC=cfg.get('webrtc') or 'block',
+                       CONN_BLOCK_MACHINES=str(_braw), CONN_BLOCK_IPS=' '.join(_bips))
             # luu tham so de cron/boot chay lai giong het
-            _ss_atomic_write(Path('/data/vpn/gen_conn.env'), ''.join("%s='%s'\n" % (k, env[k].replace("'", '')) for k in ('CONN_BYPASS', 'CONN_BLOCK', 'CONN_DIRECT', 'CONN_UDP', 'CONN_WEBRTC')))
+            _ss_atomic_write(Path('/data/vpn/gen_conn.env'), ''.join("%s='%s'\n" % (k, env[k].replace("'", '')) for k in ('CONN_BYPASS', 'CONN_BLOCK', 'CONN_DIRECT', 'CONN_UDP', 'CONN_WEBRTC', 'CONN_BLOCK_MACHINES', 'CONN_BLOCK_IPS')))
             r = subprocess.run(['sh', CONN_VPN_SCRIPT, 'apply'], capture_output=True, text=True, timeout=60, env=env)
             out.append({'cmd': 'gen_conn_vpn', 'ok': r.returncode == 0, 'out': (r.stdout + r.stderr).strip()[-500:]})
     except Exception as e:

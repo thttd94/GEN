@@ -1,3 +1,8 @@
+## Ver 2.169 - 2026-12-21
+- **Bang Chan: go may khoi o 'May ap dung' (vd 1-93) nhung may VPN van bi chan** (anh Thai). Nguyen nhan: gencore reject va nft `gen_scope_guard` da loc theo may, con nft `gen_conn` (`tools/gen_conn_vpn.sh`, lop cho may VPN) van `ip saddr @vpn_clients ip daddr @block4` => chan MOI may VPN.
+- Them `_conn_block_vpn_clients()` (app.py): sinh `CONN_BLOCK_IPS` = IP may VPN thuoc 'May ap dung'; ghi vao `/data/vpn/gen_conn.env` (them `CONN_BLOCK_MACHINES`, `CONN_BLOCK_IPS`).
+- gen_conn_vpn.sh: set moi `vpn_block_clients`; rule reject chi dung set nay. `CONN_BLOCK_MACHINES=all` => giu nguyen chan moi may VPN; rong => khong chan may nao.
+
 ## Ver 2.160 - 2026-12-15
 - **Proxy xoay IP: bật cache DNS và session cố định theo từng máy** (anh Thái: "em kiểm tra gen10 sao dạo này dùng proxy lumi rất kém" → "fix triệt để nha tránh gặp lại lỗi nữa").
   - **Số đo trên Gen10 (Ver 2.158), trước khi sửa**: `proxy_1` (upstream IP riêng) 107–128ms ổn định; 12 tag Lumi 756–5504ms (5 tag timeout 504); 37 tag arxlabs 1607–6237ms. WAN gốc 0% loss 20ms, conntrack 888–2223/1048576, load 0.4–0.8 ⇒ **không phải** sự cố conntrack zombie tháng 8.

@@ -1,3 +1,4 @@
+Ver 2.169 (Bang Chan loc theo May ap dung ca lop nft gen_conn cho may VPN - go may 1-93 khoi chan)
 Ver 2.168 (Trang /net, /vpn, /pppoe khi chua active hien man hinh Active kem ID may thay vi JSON loi)
 Ver 2.167 (Chat luong tunnel do nen phia server, mo trang VPN thay ngay trang thai kem/on/dao dong)
 Ver 2.166 (VPN nhan dung tunnel dang chay khi mat pid file, khong mo trung tun; bo bang PPPoE nhung nham trong tab VPN)
