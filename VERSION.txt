@@ -1,3 +1,4 @@
+Ver 2.170 (Sua vong lap watchdog restart gencore moi ~5 phut: rule pha vong lap DNS giu dung vi tri, khong ep len dau)
 Ver 2.169 (Bang Chan loc theo May ap dung ca lop nft gen_conn cho may VPN - go may 1-93 khoi chan)
 Ver 2.168 (Trang /net, /vpn, /pppoe khi chua active hien man hinh Active kem ID may thay vi JSON loi)
 Ver 2.167 (Chat luong tunnel do nen phia server, mo trang VPN thay ngay trang thai kem/on/dao dong)

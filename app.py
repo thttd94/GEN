@@ -1561,6 +1561,26 @@ def collect_proxy_dns_hosts(data):
     return sorted(hosts)
 
 
+def _dns_loop_breaker_pos(rules):
+    """[Ver 2.170] Vi tri dau tien rule nao co the CHE breaker.
+
+    Vi sao can: rule chan theo ten mien (gen_block_name: domain + source_ip_cidr, chen len DAU
+    dns.rules boi scoped_block_dns) khong khop ten mien server proxy_* nen KHONG che breaker.
+    Truoc day ensure_dns_loop_breaker() luon ep breaker len index 0 => moi lan scoped_block_dns
+    chen gen_block_name len dau, config lai lech => watchdog CONFIG-SELF-HEAL restart gencore +
+    tproxy -s (flush TPROXY) + split-watch restart moi ~5 phut => moi may ra internet rat cham.
+    Chi rule bat theo NGUON (source_ip_cidr, khong kem domain) hoac server proxy_* moi che duoc.
+    """
+    for i, rule in enumerate(rules or []):
+        if not isinstance(rule, dict):
+            continue
+        if rule.get('source_ip_cidr') and not (rule.get('domain') or rule.get('domain_suffix') or rule.get('domain_keyword')):
+            return i
+        if str(rule.get('server', '')).strip().startswith('proxy_'):
+            return i
+    return len(rules or [])
+
+
 def is_dns_loop_breaker(rule):
     """Rule pha vong lap do chinh app sinh ra."""
     if not isinstance(rule, dict):
@@ -1721,7 +1741,14 @@ def ensure_dns_loop_breaker(data):
             return 1
         return 0
     wanted = {'action': 'route', 'server': DNS_LOOP_BREAKER_SERVER, 'domain': list(hosts)}
-    new_rules = [wanted] + kept
+    # [Ver 2.170] Giu nguyen vi tri breaker neu no da nam TRUOC moi rule co the che no.
+    # Truoc day luon ep len index 0 => rule gen_block_name (domain + source_ip_cidr, chen len dau
+    # boi scoped_block_dns) day breaker xuong => watchdog tuong sai => restart gencore moi ~5 phut.
+    cur_idx = [i for i, r in enumerate(rules) if is_dns_loop_breaker(r)]
+    pos = _dns_loop_breaker_pos(kept)
+    if len(cur_idx) == 1 and cur_idx[0] <= pos and rules[cur_idx[0]] == wanted:
+        return 0
+    new_rules = kept[:pos] + [wanted] + kept[pos:]
     if new_rules == rules:
         return 0
     dns['rules'] = new_rules
