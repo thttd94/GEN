@@ -66,6 +66,13 @@ BASE_SUBNET_OCTET = 4
 # Dung dia chi IP (khong dung hostname) de tranh chicken-and-egg: gencore
 # khong the resolve hostname cua resolver truoc khi co resolver.
 PROXY_DNS_ADDRESS = 'https://8.8.8.8/dns-query'
+# [Ver 2.171] DNS cua may proxy di qua dnsmasq NOI BO cua router, KHONG di DoH qua proxy xoay IP.
+# Do thuc te Gen12 2026-12-29: DoH 8.8.8.8 qua proxy xoay IP -> 'tls: first record does not
+# look like a TLS handshake' / 'context deadline exceeded' 5531 loi trong 4 phut, moi ten mien
+# mat 2-10s => moi may ra internet rat cham. Doi sang dnsmasq 127.0.0.1:5353 (detour direct)
+# thi 0 loi, tra loi 0ms. Data van di proxy cua tung may nhu cu.
+PROXY_DNS_LOCAL_ADDRESS = '127.0.0.1:5353'
+PROXY_DNS_LOCAL_DETOUR = 'direct'
 PROXY_DNS_LEGACY_ADDRESSES = ('tcp://8.8.8.8', 'tcp://1.1.1.1', '8.8.8.8:53', '1.1.1.1:53')
 # [Ver 2.160] DNS cache cua engine phai BAT. Do thuc te Gen10 2026-12-15: dns block
 # khong co cache_capacity nen MOI query lap lai dung chi phi mot lan di qua proxy
@@ -2856,8 +2863,11 @@ def migrate_proxy_dns_servers(data):
         if not str(server.get('tag', '')).strip().startswith('proxy_'):
             continue
         addr = str(server.get('address', '')).strip()
-        if addr in PROXY_DNS_LEGACY_ADDRESSES or addr.startswith('tcp://') or addr.startswith('tls://'):
-            server['address'] = PROXY_DNS_ADDRESS
+        det = str(server.get('detour', '')).strip()
+        # [Ver 2.171] DNS may proxy -> dnsmasq noi bo (on dinh, 0ms). Bo DoH qua proxy xoay IP.
+        if addr != PROXY_DNS_LOCAL_ADDRESS or det != PROXY_DNS_LOCAL_DETOUR:
+            server['address'] = PROXY_DNS_LOCAL_ADDRESS
+            server['detour'] = PROXY_DNS_LOCAL_DETOUR
             changed += 1
     return changed
 
@@ -4520,7 +4530,7 @@ def ensure_conn_rules(data, cfg=None):
             if _ip in _have_dns:
                 continue
             if _t not in _tags:
-                dns_servers.append({'address': PROXY_DNS_ADDRESS, 'detour': _t, 'tag': _t})
+                dns_servers.append({'address': PROXY_DNS_LOCAL_ADDRESS, 'detour': PROXY_DNS_LOCAL_DETOUR, 'tag': _t})
                 _tags.add(_t)
             _restored.append({'action': 'route', 'server': _t, 'source_ip_cidr': _ip})
         if _restored:
@@ -5953,7 +5963,7 @@ def rebuild_gencore_rules(data, tag_to_ip_map):
     non_proxy_outbounds = [item for item in old_outbounds if not str(item.get('tag', '')).strip().startswith('proxy_')]
     for tag, ip in ordered_items:
         dns_rules.append({'action': 'route', 'server': tag, 'source_ip_cidr': ip})
-        dns_servers.append({'address': PROXY_DNS_ADDRESS, 'detour': tag, 'tag': tag})
+        dns_servers.append({'address': PROXY_DNS_LOCAL_ADDRESS, 'detour': PROXY_DNS_LOCAL_DETOUR, 'tag': tag})
     route_rules = [rule for rule in route_rules if not (str(rule.get('action', '')).strip() == 'route' and str(rule.get('outbound', '')).strip() in ('direct', 'proxy'))]
     for tag, ip in ordered_items:
         route_rules.append({'action': 'route', 'outbound': tag, 'source_ip_cidr': ip})
@@ -6715,7 +6725,7 @@ def vpn_map_sweep_loop():
 def config_doc_stats(doc):
     """Dem cac chi so bat bien cua mot doc gencore (dung de phat hien config bi sut)."""
     stats = {'proxy_outbounds': 0, 'source_ip_cidr': 0, 'route_rules': 0, 'dns_servers': 0,
-             'dns_proxy_doh': 0, 'dns_proxy_legacy': 0,
+             'dns_proxy_doh': 0, 'dns_proxy_legacy': 0, 'dns_proxy_local': 0,
              'dns_loop_breaker': 0, 'proxy_dns_hosts': 0, 'proxy_username_uniq': 0,
              'dns_local_detour': 0, 'dns_loop_breaker_ok': 0,
              'dns_cache_capacity': 0, 'proxy_session_sticky': 0}
@@ -6735,6 +6745,8 @@ def config_doc_stats(doc):
             continue
         if str((s or {}).get('address', '')).strip().startswith('https://'):
             stats['dns_proxy_doh'] += 1
+        elif str((s or {}).get('address', '')).strip() == PROXY_DNS_LOCAL_ADDRESS:
+            stats['dns_proxy_local'] += 1
         else:
             stats['dns_proxy_legacy'] += 1
     # Ver 2.39: canh luon RULE PHA VONG LAP DNS (as.lumiproxy.io -> dnsmasq).
@@ -11948,7 +11960,7 @@ def startup_migrate_proxy_dns():
         pass
     if total:
         try:
-            _wd_log(f'STARTUP MIGRATE: doi {total} DNS server proxy_* sang {PROXY_DNS_ADDRESS} (port 53 bi proxy chan)')
+            _wd_log(f'STARTUP MIGRATE: doi {total} DNS server proxy_* sang {PROXY_DNS_LOCAL_ADDRESS} (dnsmasq noi bo, on dinh)')
         except Exception:
             pass
         try:
