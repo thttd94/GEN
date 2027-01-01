@@ -5847,11 +5847,41 @@ def flow_summary(agg, ip=''):
     rows.sort(key=lambda r: -r['bytes'])
     return rows[:5000], totals
 
+def flow_domain_summary(agg, ip='', q=''):
+    """[Ver 2.172] Thong ke theo TEN MIEN: cong don byte ra/vao cua tung ten mien tren moi may
+    (hoac chi 1 may neu ip != ''). q = loc theo chuoi trong ten mien. Sap xep theo tong byte giam dan."""
+    ip = str(ip or '').strip()
+    q = str(q or '').strip().lower()
+    by = {}
+    for _key, a in agg.items():
+        sip, host = _key[0], _key[1]
+        if ip and sip != ip:
+            continue
+        host = str(host or '').strip() or '(khong ro)'
+        if q and q not in host.lower():
+            continue
+        d = by.get(host)
+        if d is None:
+            d = by[host] = {'host': host, 'up': 0, 'down': 0, 'conns': 0, 'ips': set(), 'kinds': {}}
+        d['up'] += a['up']
+        d['down'] += a['down']
+        d['conns'] += a['conns']
+        d['ips'].add(sip)
+        k = str(a.get('kind') or '') or _flow_kind(_key[2])
+        d['kinds'][k] = d['kinds'].get(k, 0) + a['up'] + a['down']
+    rows = []
+    for d in by.values():
+        kind = max(d['kinds'].items(), key=lambda kv: kv[1])[0] if d['kinds'] else ''
+        rows.append({'host': d['host'], 'up': d['up'], 'down': d['down'], 'bytes': d['up'] + d['down'],
+                     'conns': d['conns'], 'ips': len(d['ips']), 'kind': kind})
+    rows.sort(key=lambda r: (-r['bytes'], r['host']))
+    return rows[:5000], len(rows)
+
 def flow_public_state(ip='', q='', view='', since=None):
     cfg = get_flow_config()
     enabled = bool(cfg.get('enabled'))
     out = {'ok': True, 'enabled': enabled, 'available': False, 'since': 0, 'rows': [], 'totals': {}, 'ips': [], 'error': '',
-           'log': [], 'log_total': 0}
+           'log': [], 'log_total': 0, 'domains': [], 'domain_total': 0}
     if not enabled:
         return out
     _flow_touch()
@@ -5864,7 +5894,9 @@ def flow_public_state(ip='', q='', view='', since=None):
             out['log'], out['log_total'] = flow_log_query(FLOW['log'], ip, q, since=since)
     rows, out['totals'] = flow_summary(agg, ip)
     # [Ver 2.112] GUI log khong can bang gop => khong gui (giam payload moi 3s).
-    out['rows'] = [] if view == 'log' else rows
+    if view == 'domains':
+        out['domains'], out['domain_total'] = flow_domain_summary(agg, ip, q)
+    out['rows'] = [] if view in ('log', 'domains') else rows
     out['ips'] = sorted({k[0] for k in agg if k[0]}, key=lambda x: [int(p) if p.isdigit() else 0 for p in x.split('.')])
     return out
 

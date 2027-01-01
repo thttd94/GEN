@@ -2937,6 +2937,7 @@ tr.me-row > td:first-child{box-shadow:inset 4px 0 0 #22c55e}
       off.hidden = !!r.enabled;
       on.hidden = !r.enabled;
       const fn = document.getElementById('cnN-flow'); if (fn) fn.textContent = r.enabled ? 'bật' : 'tắt';
+      const dn = document.getElementById('cnN-domains'); if (dn) dn.textContent = r.enabled ? (r.domain_total || 'bật') : 'tắt';
       err.textContent = r.enabled && r.error ? ('Chưa đọc được gencore: ' + r.error + ' (vừa bật thì chờ vài giây; nếu lâu, hãy Apply lại)') : '';
       if (!r.enabled) return;
       const sel = document.getElementById('flowIp');
@@ -3023,6 +3024,78 @@ tr.me-row > td:first-child{box-shadow:inset 4px 0 0 #22c55e}
       }
     }
 
+    // ===== [Ver 2.172] Tab Thong ke ten mien: cong don byte ra/vao theo tung ten mien =====
+    let domainTimer = null, domainSort = { key: 'bytes', dir: -1 };
+    function domainSortBy(key) {
+      if (!key) return false;
+      if (domainSort.key !== key) domainSort = { key: key, dir: -1 };
+      else domainSort.dir = -domainSort.dir;
+      ['host', 'kind', 'ips', 'down', 'up', 'bytes', 'conns'].forEach(k => {
+        const c = document.getElementById('domainCare-' + k);
+        if (c) c.textContent = (domainSort.key === k) ? (domainSort.dir === -1 ? ' \u25BC' : ' \u25B2') : '';
+      });
+      if (window.domainLast) renderDomains(window.domainLast);
+      return false;
+    }
+    let domainQTimer = null;
+    function domainSearch() { clearTimeout(domainQTimer); domainQTimer = setTimeout(() => loadDomains(), 250); }
+    function domainSortRows(rows) {
+      const k = domainSort.key, d = domainSort.dir;
+      if (!k || !d) return rows;
+      const arr = rows.slice();
+      const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
+      arr.sort((a, b) => {
+        const r = (k === 'host' || k === 'kind') ? String(a[k] || '').toLowerCase().localeCompare(String(b[k] || '').toLowerCase())
+          : num(a[k]) - num(b[k]);
+        return r * d;
+      });
+      return arr;
+    }
+    function renderDomains(r) {
+      window.domainLast = r;
+      const off = document.getElementById('domainOff'), on = document.getElementById('domainOn');
+      if (!off || !on) return;
+      off.hidden = !!r.enabled; on.hidden = !r.enabled;
+      const nEl = document.getElementById('cnN-domains');
+      if (nEl) nEl.textContent = r.enabled ? (r.domain_total || 0) : 'tắt';
+      document.getElementById('domainErr').textContent = r.enabled && r.error ? ('Chưa đọc được gencore: ' + r.error) : '';
+      if (!r.enabled) return;
+      const sel = document.getElementById('domainIp');
+      const cur = sel.value, ips = r.ips || [];
+      if (sel.dataset.sig !== ips.join(',')) {
+        sel.innerHTML = '<option value="">Tất cả</option>' + ips.map(ip => `<option value="${esc(ip)}">${esc(ip)}</option>`).join('');
+        sel.dataset.sig = ips.join(','); sel.value = cur;
+      }
+      const t = r.totals || {};
+      const tot = (t.proxy || 0) + (t.split || 0);
+      const pct = k => tot ? Math.round((t[k] || 0) * 100 / tot) + '%' : '0%';
+      document.getElementById('domainTotals').innerHTML =
+        `<span style="color:${FLOW_COLOR.proxy}">Proxy: ${fmtMB(t.proxy)} (${pct('proxy')})</span> · ` +
+        `<span style="color:${FLOW_COLOR.split}">Luồng phụ: ${fmtMB(t.split)} (${pct('split')})</span> &nbsp;|&nbsp; ` +
+        `<span style="color:${FLOW_COLOR.bypass}">WAN: ${fmtMB(t.bypass)}</span>` +
+        ((t.vpn || 0) ? ` · <span style="color:${FLOW_COLOR.vpn}">VPN: ${fmtMB(t.vpn)}</span>` : '');
+      document.getElementById('domainSince').textContent = r.since ? ('đếm từ ' + new Date(r.since * 1000).toLocaleTimeString()) : '';
+      const q = (document.getElementById('domainQ') || {}).value || '';
+      const rows = domainSortRows(r.domains || []);
+      document.getElementById('domainRows').innerHTML = rows.map(x =>
+        `<tr style="border-bottom:1px solid #eef2f7;">` +
+        `<td style="word-break:break-all;"><a href="#" class="flow-host" onclick="return flowAssignOpen(event,'${esc(x.host)}')" title="Bấm để gán tên miền này vào bảng định tuyến">${esc(x.host)}</a></td>` +
+        `<td style="color:${FLOW_COLOR[x.kind] || '#111'};font-weight:700;">${esc(FLOW_KIND[x.kind] || x.kind)}</td>` +
+        `<td style="text-align:right;">${x.ips}</td><td style="text-align:right;">${fmtMB(x.down)}</td><td style="text-align:right;">${fmtMB(x.up)}</td>` +
+        `<td style="text-align:right;font-weight:700;">${fmtMB(x.bytes)}</td><td style="text-align:right;">${x.conns}</td></tr>`
+      ).join('') || `<tr><td colspan="7" class="sub">${q ? 'Không có tên miền khớp.' : 'Chưa có dữ liệu. Hãy bật Theo dõi luồng và chờ vài giây.'}</td></tr>`;
+    }
+    async function loadDomains() {
+      const ip = (document.getElementById('domainIp') || {}).value || '';
+      const q = ((document.getElementById('domainQ') || {}).value || '').trim();
+      try {
+        const r = await fetchJSON('/api/pm/flow?view=domains' + (ip ? ('&ip=' + encodeURIComponent(ip)) : '') + (q ? ('&q=' + encodeURIComponent(q)) : ''));
+        if (!r || r.ok === false) throw new Error((r && r.error) || 'lỗi');
+        renderDomains(r);
+      } catch (e) {
+        document.getElementById('domainErr').textContent = 'Lỗi: ' + e.message;
+      }
+    }
     let BOOT_META = null;
     async function bootstrap() {
       // Chi cho session list + session hien tai chan bootstrap. Meta/network/license
@@ -3325,8 +3398,8 @@ tr.me-row > td:first-child{box-shadow:inset 4px 0 0 #22c55e}
 .cn-foot{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid var(--line-2);background:var(--surface-2)}
 #connMsg{flex:1;font-size:12.5px;white-space:pre-wrap;max-height:60px;overflow:auto}
 /* [Ver 2.142] Tieu de cot bang Theo doi luong: bam de sap xep */
-#cnS-flow th.flow-th{cursor:pointer;user-select:none;white-space:nowrap}
-#cnS-flow th.flow-th:hover{color:var(--accent,#2563eb)}
+#cnS-flow th.flow-th,#cnS-domains th.flow-th{cursor:pointer;user-select:none;white-space:nowrap}
+#cnS-flow th.flow-th:hover,#cnS-domains th.flow-th:hover{color:var(--accent,#2563eb)}
 #cnS-flow th.flow-th[aria-sort="ascending"],#cnS-flow th.flow-th[aria-sort="descending"]{color:var(--accent,#2563eb);font-weight:800}
 #cnS-flow th.flow-th .flow-care{font-size:10px}
 #connMsg.err{color:#dc2626}
@@ -3422,6 +3495,7 @@ body:not(.dark):not(.noc) .cn-router-card textarea{--rt-odd:rgba(0,0,0,.055);
     <button type="button" class="cn-tab" role="tab" data-t="route">Định tuyến<span class="n" id="cnN-route">tắt</span></button>
     <button type="button" class="cn-tab" role="tab" data-t="notecolor">Màu chữ Note tổng<span class="n" id="cnN-notecolor">2</span></button>
     <button type="button" class="cn-tab" role="tab" data-t="flow">Theo dõi luồng<span class="n" id="cnN-flow">-</span></button>
+    <button type="button" class="cn-tab" role="tab" data-t="domains">Thống kê tên miền<span class="n" id="cnN-domains">-</span></button>
     <button type="button" class="cn-tab" role="tab" data-t="traffic">Hiển thị traffic<span class="n" id="cnN-traffic">-</span></button>
     <button type="button" class="cn-tab" role="tab" data-t="ports">Cổng mạng<span class="n" id="cnN-ports">-</span></button>
    </div>
@@ -3572,6 +3646,28 @@ body:not(.dark):not(.noc) .cn-router-card textarea{--rt-odd:rgba(0,0,0,.055);
             <div id="flowErr" class="sub" style="color:#dc2626;margin-top:6px;"></div>
      </div>
     </section>
+    <section id="cnS-domains" role="tabpanel" aria-label="Thống kê tên miền" hidden>
+     <h4>Thống kê tên miền</h4>
+     <div class="cn-blk" id="domainPanel">
+      <div id="domainOff" hidden class="sub">Đang tắt Theo dõi luồng. Mở tab <b>Theo dõi luồng</b> và bấm <b>Bật theo dõi</b> để có số liệu.</div>
+      <div id="domainOn" hidden>
+       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
+        <label for="domainIp" style="font-weight:700;">Máy (IP)</label>
+        <select id="domainIp" onchange="loadDomains()"><option value="">Tất cả</option></select>
+        <label for="domainQ" style="font-weight:700;">Tìm</label>
+        <input id="domainQ" type="search" placeholder="tên miền..." autocomplete="off" oninput="domainSearch()" style="flex:1;min-width:180px;">
+        <span id="domainSince" class="sub"></span>
+       </div>
+       <div id="domainTotals" style="margin-top:8px;font-weight:700;" aria-live="polite"></div>
+       <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;">
+        <caption class="sub" style="text-align:left;caption-side:bottom;padding-top:6px;">Cộng dồn byte Tải xuống + Tải lên của từng tên miền theo số đếm <b>Theo dõi luồng</b> (từ lúc bật hoặc lần Xoá số đếm gần nhất). Bấm tên cột để sắp xếp. Bấm tên miền để gán vào bảng định tuyến.</caption>
+        <thead><tr style="text-align:left;border-bottom:1px solid var(--line-3);"><th scope="col" class="flow-th" data-sort="host" onclick="domainSortBy('host')" title="Bấm để sắp xếp theo tên miền">Tên miền<span class="flow-care" id="domainCare-host"></span></th><th scope="col" class="flow-th" data-sort="kind" onclick="domainSortBy('kind')" title="Đường đi chiếm nhiều byte nhất">Đường đi<span class="flow-care" id="domainCare-kind"></span></th><th scope="col" class="flow-th" data-sort="ips" onclick="domainSortBy('ips')" style="text-align:right;" title="Số máy đã truy cập tên miền này">Số máy<span class="flow-care" id="domainCare-ips"></span></th><th scope="col" class="flow-th" data-sort="down" onclick="domainSortBy('down')" style="text-align:right;" title="Tổng tải xuống">Tải xuống<span class="flow-care" id="domainCare-down"></span></th><th scope="col" class="flow-th" data-sort="up" onclick="domainSortBy('up')" style="text-align:right;" title="Tổng tải lên">Tải lên<span class="flow-care" id="domainCare-up"></span></th><th scope="col" class="flow-th" data-sort="bytes" onclick="domainSortBy('bytes')" style="text-align:right;" title="Tổng tải xuống + tải lên">Tổng<span class="flow-care" id="domainCare-bytes"></span></th><th scope="col" class="flow-th" data-sort="conns" onclick="domainSortBy('conns')" style="text-align:right;" title="Số kết nối">Kết nối<span class="flow-care" id="domainCare-conns"></span></th></tr></thead>
+        <tbody id="domainRows"></tbody>
+       </table>
+      </div>
+      <div id="domainErr" class="sub" style="color:#dc2626;margin-top:6px;"></div>
+     </div>
+    </section>
     <section id="cnS-traffic" role="tabpanel" aria-label="Hiển thị traffic" hidden>
      <h4>Hiển thị traffic trên thanh trạng thái</h4>
      <div class="cn-blk"><h5>Chọn luồng hiển thị</h5><ul class="cn-notes">
@@ -3653,6 +3749,10 @@ function connShowTab(t, focus) {
   document.querySelectorAll('#connBox .cn-tab').forEach(b => { const on = b.dataset.t === t; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
   document.querySelectorAll('#connBox .cn-pane section').forEach(s => { s.hidden = s.id !== 'cnS-' + t; });
   if (typeof toggleFlowPanel === 'function') toggleFlowPanel(t === 'flow');
+  if (typeof domainTimer !== 'undefined') {
+    if (domainTimer) { clearInterval(domainTimer); domainTimer = null; }
+    if (t === 'domains' && !$c('connPanel').hidden) { loadDomains(); domainTimer = setInterval(loadDomains, 3000); }
+  }
   clearInterval(trafficTimer); trafficTimer = null;
   if (t === 'traffic' && !$c('connPanel').hidden) { loadTraffic(); trafficTimer = setInterval(loadTraffic, 3000); }
   clearInterval(portsTimer); portsTimer = null;
@@ -3987,7 +4087,7 @@ async function openConnPanel() {
     connMsg((r.vpn_ips || []).length + ' máy đang gán VPN.');
   } catch (e) { connMsg('Không tải được: ' + e.message, 'err'); }
 }
-function closeConnPanel() { clearInterval(trafficTimer); trafficTimer = null; clearInterval(portsTimer); portsTimer = null; if (typeof toggleFlowPanel === 'function') toggleFlowPanel(false); $c('connPanel').hidden = true; if (connFocusBack && connFocusBack.focus) connFocusBack.focus(); }
+function closeConnPanel() { clearInterval(trafficTimer); trafficTimer = null; clearInterval(portsTimer); portsTimer = null; if (typeof domainTimer !== 'undefined' && domainTimer) { clearInterval(domainTimer); domainTimer = null; } if (typeof toggleFlowPanel === 'function') toggleFlowPanel(false); $c('connPanel').hidden = true; if (connFocusBack && connFocusBack.focus) connFocusBack.focus(); }
 function connTarget() {
   const v = $c('connFixedTarget').value;
   if (v === 'pppoe') {

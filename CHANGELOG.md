@@ -1,3 +1,8 @@
+## Ver 2.172 - 2027-01-01
+- **Theo dõi luồng: thêm tab "Thống kê tên miền"** (anh Thái: "phải có tab thống kê các domain để biết dung lượng đi ra đi tổng của nó hết bao nhiêu").
+  - Backend: `flow_domain_summary(agg, ip, q)` cộng dồn byte Tải xuống + Tải lên của từng tên miền trên mọi máy (hoặc 1 máy nếu chọn IP), kèm số máy, số kết nối và đường đi chiếm nhiều byte nhất. `/api/pm/flow?view=domains` trả `domains` + `domain_total`, không trả `rows` (giảm payload).
+  - GUI (`static/index.html`): tab mới **Thống kê tên miền** trong hộp Cấu hình kết nối, cùng bộ lọc Máy/Tìm, tổng Proxy/Luồng phụ/WAN/VPN, bảng sắp xếp theo mọi cột, tự cập nhật 3 giây/lần khi đang mở tab, bấm tên miền để gán vào bảng định tuyến như tab Theo dõi luồng. Không đổi đường ra, không đổi cấu hình gencore.
+
 ## Ver 2.169 - 2026-12-21
 - **Bang Chan: go may khoi o 'May ap dung' (vd 1-93) nhung may VPN van bi chan** (anh Thai). Nguyen nhan: gencore reject va nft `gen_scope_guard` da loc theo may, con nft `gen_conn` (`tools/gen_conn_vpn.sh`, lop cho may VPN) van `ip saddr @vpn_clients ip daddr @block4` => chan MOI may VPN.
 - Them `_conn_block_vpn_clients()` (app.py): sinh `CONN_BLOCK_IPS` = IP may VPN thuoc 'May ap dung'; ghi vao `/data/vpn/gen_conn.env` (them `CONN_BLOCK_MACHINES`, `CONN_BLOCK_IPS`).
