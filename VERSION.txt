@@ -1,3 +1,4 @@
+Ver 2.173 (Sua API split/conn cham 11-13s va vong Apply that bai: doc trang thai VPN 1 lan, khoa Apply kiem ngay dau)
 Ver 2.172 (Theo doi luong: them tab Thong ke ten mien - tong byte ra/vao theo tung ten mien)
 Ver 2.171 (DNS may proxy di qua dnsmasq noi bo, bo DoH qua proxy xoay IP gay loi DNS/cham)
 Ver 2.170 (Sua vong lap watchdog restart gencore moi ~5 phut: rule pha vong lap DNS giu dung vi tri, khong ep len dau)

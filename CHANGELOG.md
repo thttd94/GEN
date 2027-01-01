@@ -1,3 +1,11 @@
+## Ver 2.173 - 2027-01-02
+- **Gen12: Apply báo "Đang Apply" và rất lag so với các Gen khác** (anh Thái).
+  - Đo trên Gen12 lúc 05:50 (giờ router): `GET /api/pm/split` **11,93s**, `GET /api/pm/conn` **13,06s**, `GET /api/pm/flow?view=domains` 7,62s; trong khi `/api/pm/meta` 0,02s, `/api/pm/sessions` 0,04s. Chạy tay `vpn_mgr.sh json` = **1,22s/lần**.
+  - Nguyên nhân: `pool_providers()` gọi `_split_vpn_dev(name)` cho TỪNG tên VPN, mà mỗi lần lại gọi `vpn_status_json()` → `vpn_mgr.sh json`. Gen12 chọn 10 VPN cho Luồng phụ ⇒ 10 × 1,2s cho một lần dựng trạng thái; `conn_public_state()` còn gọi `split_public_state()` thêm lần nữa.
+  - Hệ quả: mỗi lần Lưu (và cả lúc mở hộp Cấu hình kết nối) giữ khoá Apply hàng chục giây ⇒ bấm lại báo "Đang Apply, thử lại sau vài giây". Thêm nữa `conn_update()` kiểm tra khoá ở **cuối** hàm, sau khi đã gọi `split_update(payload['split'])` ⇒ lần bị từ chối vẫn ghi đè danh sách Luồng phụ (log 2027-01-02: 37 -> 35 xen kẽ mỗi ~1 phút, thủ phạm là 2 tên miền `libra16-normal-useast8/useast5.tiktokv.us` bị mất, gencore restart 8 lần từ 05:29 đến 05:44).
+  - Sửa: thêm `_split_vpn_map()` đọc trạng thái VPN MỘT lần cho cả request; `pool_providers(target, cfg, vpn_table=)` và `split_pool_state(cfg, vpn_table=)` nhận bảng đó; `split_public_state()` dùng chung bảng. `conn_update()` kiểm tra `_apply_lock_active()` ngay đầu hàm.
+  - Không đổi đường ra, không đổi danh sách tên miền, không đụng gencore/config.
+
 ## Ver 2.172 - 2027-01-01
 - **Theo dõi luồng: thêm tab "Thống kê tên miền"** (anh Thái: "phải có tab thống kê các domain để biết dung lượng đi ra đi tổng của nó hết bao nhiêu").
   - Backend: `flow_domain_summary(agg, ip, q)` cộng dồn byte Tải xuống + Tải lên của từng tên miền trên mọi máy (hoặc 1 máy nếu chọn IP), kèm số máy, số kết nối và đường đi chiếm nhiều byte nhất. `/api/pm/flow?view=domains` trả `domains` + `domain_total`, không trả `rows` (giảm payload).

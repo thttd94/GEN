@@ -3287,7 +3287,7 @@ def _pool_label(url):
         pass
     return ''
 
-def pool_providers(target, cfg=None):
+def pool_providers(target, cfg=None, vpn_table=None):
     """Danh sach URL upstream cua duong phu.
     'proxy'   -> cfg['proxies'] (nhieu dong), thieu thi lay cfg['proxy'].
     'vpn:x'   -> cfg['vpns'] (nhieu ten), thieu thi lay ten trong target.
@@ -3310,13 +3310,14 @@ def pool_providers(target, cfg=None):
         names = cfg.get('vpns')
         if not isinstance(names, list) or not names:
             names = [t.split(':', 1)[1]] if ':' in t else []
+        _vt = vpn_table if isinstance(vpn_table, dict) else _split_vpn_map()
         for name in names[:POOL_MAX]:
             name = str(name or '').strip()
             if not re.match(r'^[A-Za-z0-9_.-]{1,40}$', name):
                 bad.append(name)
                 continue
             try:
-                dev, running = _split_vpn_dev(name)
+                dev, running = _split_vpn_dev(name, _vt)
             except Exception:
                 dev, running = '', False
             if not dev or not (running and _net_dev_up(dev)):
@@ -3546,10 +3547,10 @@ def engine_trace_ready():
     _ENGINE_READY.update(at=now, ok=ok)
     return ok
 
-def split_pool_state(cfg=None):
+def split_pool_state(cfg=None, vpn_table=None):
     """Trang thai pool de GUI hien thi."""
     cfg = cfg if isinstance(cfg, dict) else get_split_config()
-    urls, bad = pool_providers(cfg.get('target'), cfg)
+    urls, bad = pool_providers(cfg.get('target'), cfg, vpn_table=vpn_table)
     port = pool_port(cfg)
     pids = pool_running_pids(port) if urls else []
     return {'port': port, 'providers': len(urls), 'running': bool(pids), 'pids': pids,
@@ -3589,11 +3590,25 @@ def split_pool_loop():
         time.sleep(60)
 
 
-def _split_vpn_dev(name):
-    for t in vpn_status_json() or []:
-        if isinstance(t, dict) and str(t.get('name')) == name:
-            return str(t.get('dev') or ''), bool(t.get('running'))
-    return '', False
+def _split_vpn_dev(name, table=None):
+    tbl = table if isinstance(table, dict) else _split_vpn_map()
+    dev, running = tbl.get(str(name), ('', False))
+    return dev, running
+
+def _split_vpn_map():
+    """[Ver 2.173] Doc trang thai VPN MOT lan roi tra cuu theo ten.
+    Truoc day pool_providers goi _split_vpn_dev -> vpn_status_json() cho TUNG ten VPN,
+    moi lan chay `vpn_mgr.sh json` ~1,2s. Gen12 co 10 VPN trong cau hinh duong phu
+    => GET /api/pm/split 11,9s, GET /api/pm/conn 13s, mot lan Luu ~25s (giu khoa Apply
+    nen bam lai bao 'Dang Apply'); do 2027-01-02 tren Gen12."""
+    out = {}
+    try:
+        for t in vpn_status_json() or []:
+            if isinstance(t, dict) and str(t.get('name') or '').strip():
+                out[str(t['name'])] = (str(t.get('dev') or ''), bool(t.get('running')))
+    except Exception:
+        return out
+    return out
 
 def build_split_outbound(target, old=None, cfg=None):
     """Outbound cua duong tach.
@@ -3803,14 +3818,16 @@ def split_public_state():
         applied = 0
     vpns = []
     try:
-        for t in vpn_status_json() or []:
+        _vst = vpn_status_json() or []
+        for t in _vst:
             if isinstance(t, dict) and t.get('name'):
                 vpns.append({'name': str(t['name']), 'dev': str(t.get('dev') or ''), 'running': bool(t.get('running')) and _net_dev_up(str(t.get('dev') or ''))})
     except Exception:
-        pass
+        _vst = []
     px = cfg.get('proxy') or {}
     try:
-        pool = split_pool_state(cfg)
+        _vtab = {str(t['name']): (str(t.get('dev') or ''), bool(t.get('running'))) for t in _vst if isinstance(t, dict) and t.get('name')}
+        pool = split_pool_state(cfg, vpn_table=_vtab)
     except Exception:
         pool = {}
     return {'ok': True, 'enabled': cfg['enabled'], 'target': cfg['target'], 'domains': cfg['domains'], 'applied': applied,
@@ -4793,6 +4810,12 @@ def conn_public_state():
 def conn_update(payload):
     """POST /api/pm/conn. payload co the chua: direct, iso_allow, iso_master, udp_block, webrtc, bypass, block,
     isolate ('two-way'|'off'), split {...} (chuyen sang split_update cho danh sach duong co dinh)."""
+    # [Ver 2.173] Kiem tra khoa Apply NGAY TU DAU. Truoc day lenh kiem tra nam o cuoi ham,
+    # sau khi da goi split_update(payload['split']) => mot lan Luu bi tu choi van ghi de
+    # danh sach Luong phu (log 2027-01-02 tren Gen12: 37 -> 35 xen ke moi ~1 phut, gencore
+    # restart lien tuc, giao dien bao 'Dang Apply, thu lai sau vai giay').
+    if _apply_lock_active():
+        raise ValueError('Dang Apply, thu lai sau vai giay')
     new = dict(get_conn_config())
     if 'direct' in payload:
         d = parse_conn_items(payload.get('direct'), allow_domain=False, limit=1000, label='IP may truc tiep')
